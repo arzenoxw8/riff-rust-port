@@ -83,6 +83,10 @@ jobs:
           Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter riff.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_.FullName }
           Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue | Where-Object Message -Match 'riff' | ForEach-Object Message
           if ($riff.HasExited -or $riff.MainWindowHandle -eq 0) { throw 'Riff did not open its window' }
+          $second = Start-Process "$env:LOCALAPPDATA\Programs\Riff\riff.exe" -PassThru
+          if (-not $second.WaitForExit(10000)) { throw 'A second copy stayed open' }
+          $riff.Refresh()
+          if ($riff.HasExited) { throw 'Riff closed when a second copy started' }
           Stop-Process $riff
       - uses: actions/upload-artifact@v4
         if: always()
