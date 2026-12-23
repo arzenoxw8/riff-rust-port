@@ -59,20 +59,29 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
           makensis -V2 "-DVERSION=$version" "-DROOT=$PWD" "-DBINARY=$PWD\target\release\riff-gpui.exe" "-DOUTPUT=$PWD\Riff_${version}_x64-setup.exe" packaging\riff.nsi
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: riff-windows
+          path: Riff_*_x64-setup.exe
+          if-no-files-found: error
       - name: Install and start
         shell: pwsh
         run: |
           $setup = (Get-Item Riff_*_x64-setup.exe).FullName
           Start-Process $setup -ArgumentList '/P' -Wait
-          $riff = Start-Process "$env:LOCALAPPDATA\Programs\Riff\riff.exe" -PassThru
-          Start-Sleep 15
+          $riff = Start-Process "$env:LOCALAPPDATA\Programs\Riff\riff.exe" -PassThru -RedirectStandardError errors.txt -RedirectStandardOutput output.txt
+          $null = $riff.Handle
+          Start-Sleep 20
           Add-Type -AssemblyName System.Windows.Forms, System.Drawing
           $area = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
           $picture = New-Object System.Drawing.Bitmap $area.Width, $area.Height
           [System.Drawing.Graphics]::FromImage($picture).CopyFromScreen($area.Location, [System.Drawing.Point]::Empty, $area.Size)
           $picture.Save("$PWD\screen.png")
-          Get-Content "$env:LOCALAPPDATA\Riff\logs\riff.log" -ErrorAction SilentlyContinue
           $riff.Refresh()
+          "exited: $($riff.HasExited) code: $($riff.ExitCode) window: $($riff.MainWindowHandle)"
+          Get-Content errors.txt, output.txt
+          Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA -Recurse -Filter riff.log -ErrorAction SilentlyContinue | ForEach-Object { $_.FullName; Get-Content $_.FullName }
+          Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Level = 2; StartTime = (Get-Date).AddMinutes(-3) } -ErrorAction SilentlyContinue | Where-Object Message -Match 'riff' | ForEach-Object Message
           if ($riff.HasExited -or $riff.MainWindowHandle -eq 0) { throw 'Riff did not open its window' }
           Stop-Process $riff
       - uses: actions/upload-artifact@v4
@@ -80,8 +89,3 @@ jobs:
         with:
           name: windows-screen
           path: screen.png
-      - uses: actions/upload-artifact@v4
-        with:
-          name: riff-windows
-          path: Riff_*_x64-setup.exe
-          if-no-files-found: error

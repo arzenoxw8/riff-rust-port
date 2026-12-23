@@ -60,8 +60,17 @@ fn welcome(text: &'static str, cx: &mut App) {
     .detach();
 }
 
+fn log_crashes() {
+    let usual = std::panic::take_hook();
+    std::panic::set_hook(Box::new(move |crash| {
+        riff_core::logger::log("error", &format!("Crash: {crash}"));
+        usual(crash);
+    }));
+}
+
 fn main() {
     desktop::limit_pools();
+    log_crashes();
     let inbox = desktop::listen();
     if !instance::claim() {
         return;
