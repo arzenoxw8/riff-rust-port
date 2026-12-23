@@ -9,11 +9,11 @@ share=$root/usr/share
 install -Dm755 "$binary" "$root/usr/bin/riff-player"
 install -Dm644 packaging/riff-player.desktop "$share/applications/riff-player.desktop"
 for size in 32x32 128x128 512x512; do
-  source=src-tauri/icons/$size.png
-  [ -f "$source" ] || source=src-tauri/icons/icon.png
+  source=packaging/icons/$size.png
+  [ -f "$source" ] || source=packaging/icons/icon.png
   install -Dm644 "$source" "$share/icons/hicolor/$size/apps/riff-player.png"
 done
-install -Dm644 src-tauri/copyright "$share/doc/riff-player/copyright"
+install -Dm644 packaging/copyright "$share/doc/riff-player/copyright"
 install -Dm644 crates/riff-gpui/assets/fonts/OFL.txt "$share/doc/riff-player/Inter-OFL.txt"
 mkdir -p "$root/DEBIAN" "$out"
 cat > "$root/DEBIAN/control" <<CONTROL

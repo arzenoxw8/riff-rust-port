@@ -21,8 +21,8 @@ VIAddVersionKey "FileVersion" "${VERSION}"
 VIAddVersionKey "ProductVersion" "${VERSION}"
 VIAddVersionKey "LegalCopyright" "rootscripts, arZenox"
 
-!define MUI_ICON "${ROOT}/src-tauri/icons/icon.ico"
-!define MUI_UNICON "${ROOT}/src-tauri/icons/icon.ico"
+!define MUI_ICON "${ROOT}/packaging/icons/icon.ico"
+!define MUI_UNICON "${ROOT}/packaging/icons/icon.ico"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\riff.exe"
 
 !insertmacro MUI_PAGE_WELCOME

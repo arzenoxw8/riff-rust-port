@@ -29,11 +29,11 @@ Get the latest version from [Releases](https://github.com/arzenoxw8/riff-rust-po
 | System | File | Install |
 |---|---|---|
 | Debian, Ubuntu and similar | `riff-player_x.y.z_amd64.deb` | `sudo apt install ./riff-player_x.y.z_amd64.deb` |
-| Windows 10 and 11 | `Riff_x.y.z_x64-setup.exe` | Run it |
+| Windows 10 and 11 | Version 1.0 is coming in an update. Use [0.9.1](https://github.com/arzenoxw8/riff-rust-port/releases/tag/v0.9.1) for now | Run `Riff_0.9.1_x64-setup.exe` |
 
 On Linux the package and command are called `riff-player`, because Ubuntu and Debian already have an unrelated package named `riff`.
 
-On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate. The Windows version of 1.0 is new. Please report anything that looks wrong.
+On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate.
 
 ### Signed updates
 
@@ -111,10 +111,10 @@ No account, no tracking, no telemetry.
 riff/
 ├── crates/riff-gpui/   # The app: interface, sound engine, window, tray, updater
 ├── crates/riff-core/   # Search, streaming, lyrics, imports, storage
-├── packaging/          # Linux and Windows packages
-├── src-tauri/          # The 0.9 app, kept for reference
-└── src/, server/       # The original Electron code, kept for reference
+└── packaging/          # Linux and Windows packages
 ```
+
+The code of 0.9 is in the [v0.9.1 tag](https://github.com/arzenoxw8/riff-rust-port/tree/v0.9.1), and the original Electron code is in [rootless's repository](https://github.com/rootscripts/riff). [COMPARED.md](COMPARED.md) lists what was tested in 1.0.
 
 ## Build
 
