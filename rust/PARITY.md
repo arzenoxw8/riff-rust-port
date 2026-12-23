@@ -1,4 +1,6 @@
-# Feature parity
+# Feature parity of 0.9.1
+
+For version 1.0, see [GPUI.md](GPUI.md).
 
 Status against the Electron app 0.8.2. "Verified" means exercised in the running Rust app; "compared" means the same step was run in both apps. "Ported" means implemented and compiled, not exercised end to end.
 

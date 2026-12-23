@@ -50,12 +50,20 @@ mod linux {
         }
     }
 
+    fn process_of(entry: &Value) -> Option<u32> {
+        let about = entry.at("properties");
+        ["application.process.id", "pipewire.sec.pid"].iter().find_map(|key| about.get(*key)?.as_str()?.parse().ok())
+    }
+
     pub async fn select(sink: &str) -> Result<(), String> {
         let sink = if sink.is_empty() || sink == "default" { "@DEFAULT_SINK@" } else { sink };
         let streams = query("sink-inputs").await.ok_or("Audio devices are unavailable")?;
+        let clients = query("clients").await.unwrap_or_default();
         let family = family();
         for stream in streams.items() {
-            let pid = stream.at("properties").get("application.process.id").and_then(Value::as_str).and_then(|p| p.parse().ok());
+            let client = stream.at("client").string();
+            let owner = clients.items().iter().find(|c| c.at("index").string() == client);
+            let pid = process_of(stream).or_else(|| owner.and_then(process_of));
             if !pid.is_some_and(|p| family.contains(&p)) {
                 continue;
             }

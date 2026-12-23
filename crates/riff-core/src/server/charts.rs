@@ -1,7 +1,7 @@
 use super::reply::Reply;
 use super::request::Query;
 use super::store::sha1_hex;
-use super::soundcloud;
+use super::{pace, soundcloud};
 use super::text::format_listeners;
 use super::youtube::{self, or_num, or_str, watch_url, yt_thumb, SearchOptions};
 use crate::cache::{lock, Cache, Memo};
@@ -103,16 +103,17 @@ pub async fn trending() -> Reply {
         .filter(|t| t.at("id").truthy() && t.at("thumbnail").truthy())
         .map(|t| (track_key(&t), t))
         .collect();
-    let missing: Vec<usize> =
-        (0..POOL.len()).filter(|i| !map.contains_key(&pair_key(POOL[*i].0, POOL[*i].1))).collect();
+    let held = |i: &usize| map.get(&pair_key(POOL[*i].0, POOL[*i].1));
+    let mut missing: Vec<usize> = (0..POOL.len()).filter(|i| held(i).is_none()).collect();
+    let elsewhere = |i: &usize| held(i).is_some_and(|t| t.at("platform").text() == "soundcloud");
+    missing.extend((0..POOL.len()).filter(elsewhere).take(if youtube::search_paused() { 0 } else { 2 }));
     let found: Vec<Option<Value>> = stream::iter(missing.iter().copied().map(resolve_pool)).buffered(14).collect().await;
     map.extend(found.into_iter().flatten().map(|t| (track_key(&t), t)));
     let mut tracks: Vec<Value> = POOL.iter().filter_map(|(t, a)| map.get(&pair_key(t, a)).cloned()).collect();
     if !tracks.is_empty() {
         *lock(&TRENDING) = tracks.clone();
         if !missing.is_empty() {
-            let lasting: Vec<&Value> = tracks.iter().filter(|t| t.at("platform").text() != "soundcloud").collect();
-            let _ = std::fs::write(file, json!({ "sig": signature, "tracks": lasting }).to_string());
+            let _ = std::fs::write(file, json!({ "sig": signature, "tracks": tracks }).to_string());
         }
     }
     tracks.shuffle(&mut rand::thread_rng());
@@ -276,17 +277,17 @@ async fn fetch_chart() -> Chart {
     save_chart(&updated, &initial);
     if !rest.is_empty() {
         let updated = updated.clone();
-        tokio::spawn(async move {
+        tokio::spawn(pace::quiet(async move {
             let more: Vec<Option<Value>> = stream::iter(rest.iter().map(resolve_entry)).buffered(6).collect().await;
             save_chart(&updated, &decorate(first.into_iter().chain(more.into_iter().flatten()).collect()));
-        });
+        }));
     }
     Chart { ts: js::now_ms(), updated, tracks: initial }
 }
 
 pub fn warm() {
     if lock(&CHART).tracks.len() < 15 {
-        tokio::spawn(CHART_JOB.get_or("chart", || async { (fetch_chart().await, None) }));
+        tokio::spawn(CHART_JOB.get_or("chart", || async { (pace::quiet(fetch_chart()).await, None) }));
     }
 }
 
@@ -296,7 +297,7 @@ pub async fn top(q: &Query) -> Reply {
     if !q.flag("force") && !cached.tracks.is_empty() && js::now_ms() - cached.ts < 30 * 60_000 {
         return answer(&cached);
     }
-    let job = CHART_JOB.get_or("chart", || async { (fetch_chart().await, None) });
+    let job = CHART_JOB.get_or("chart", || async { (pace::quiet(fetch_chart()).await, None) });
     let fresh = tokio::time::timeout(Duration::from_secs(9), job).await.unwrap_or_default();
     if fresh.tracks.is_empty() {
         let mut cached = lock(&CHART).clone();

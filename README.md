@@ -14,10 +14,13 @@
 
 ---
 
-This is [Riff](https://github.com/rootscripts/riff) with everything behind the interface rewritten in Rust. It looks and works the same, with two big changes underneath:
+This is [Riff](https://github.com/rootscripts/riff) rebuilt from scratch in Rust. Version 1.0 has a new interface and a new sound engine:
 
-- **A native WebView instead of a bundled Chromium.** Riff uses the web engine your system already has: WebKitGTK on Linux, WebView2 on Windows.
-- **A Rust HTTP API on localhost instead of a Node server.** Search, streaming, lyrics, imports and downloads are all handled by the app itself.
+- **No browser inside.** The interface is drawn on the graphics card with [GPUI](https://www.gpui.rs), the toolkit behind the Zed editor. Earlier versions used a WebView, and the original uses Chromium.
+- **Its own sound engine.** Decoding, equalizer, effects, crossfade and gapless playback are all Rust.
+- **One process.** No local web server and no Node.
+
+Version 1.0 does not do everything that 0.9.1 did. See [what is different](#what-is-different-from-091) before you update.
 
 ## Download
 
@@ -30,7 +33,7 @@ Get the latest version from [Releases](https://github.com/arzenoxw8/riff-rust-po
 
 On Linux the package and command are called `riff-player`, because Ubuntu and Debian already have an unrelated package named `riff`.
 
-On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate. The Windows version has been tested under Wine only, not yet on a real Windows PC. Please report anything that looks wrong.
+On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate. The Windows version of 1.0 is new. Please report anything that looks wrong.
 
 ### Signed updates
 
@@ -39,54 +42,61 @@ Riff checks this repository for new releases and offers to install them. You can
 To check a download yourself with [minisign](https://jedisct1.github.io/minisign/):
 
 ```bash
-base64 -d riff-player_0.9.1_amd64.deb.sig > riff.minisig
-minisign -Vm riff-player_0.9.1_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
+base64 -d riff-player_1.0.0_amd64.deb.sig > riff.minisig
+minisign -Vm riff-player_1.0.0_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
 ```
 
 ## Benchmarks
 
-Both versions on the same computer. Lower is better.
+Lower is better. All on the same computer, 23 December 2026.
 
-| | Rust version | Electron version |
-|---|---|---|
-| **Memory, idle** | **437–446 MB** | 588–596 MB |
-| **Memory, playing** | **500–502 MB** | 650–661 MB |
-| **CPU, idle** | **0.7–1.0%** | 31% |
-| **CPU, playing** | **29%** | 196–198% |
-| Start until plugins run | 6.0–6.2 s | 7.3–7.9 s |
+| | Riff 1.0 (GPUI) | Riff 0.9.0 (WebView) | Riff 0.8.2 (Electron) |
+|---|---|---|---|
+| **Memory, idle** | **191–199 MB** | 437–446 MB | 588–596 MB |
+| **Memory, playing** | **200–213 MB** | 500–502 MB | 650–661 MB |
+| **CPU, idle** | 0.5–1.0% | 0.7–1.0% | 31% |
+| **CPU, playing** | **8–10%** | 29% | 196–198% |
+
+With an Intel graphics card, which is how Riff normally runs, version 1.0 used 117–137 MB idle, and 120–139 MB and 2.8–3.5% CPU while playing. The full-screen player with lyrics and visualizer used 127–142 MB and 9% CPU. The window opened in under 0.4 seconds.
 
 <details>
 <summary>How this was measured</summary>
 
-- Riff 0.9.0 in Rust (three runs) against Riff 0.8.2 on Electron 41.7.1 (two runs), on Linux, 23 December 2026.
-- Memory is the proportional share (PSS) of every process the app starts. For CPU, 100% means one full core.
-- Both ran at 1400×900 on a virtual display with **software rendering**. That hits Electron hardest, so expect a smaller CPU gap on a desktop with a working graphics card.
-- With Intel graphics, one run of an earlier Rust build used 4% CPU idle and 37% playing. Electron was not measured that way.
-- Startup varied between sessions. In an earlier session both took about the same time.
+- The table uses a 1400×900 virtual display with **software rendering** for all three. That hits Electron hardest, so expect a smaller CPU gap on a desktop with a working graphics card.
+- Memory is the proportional share (PSS) of every process the app starts. Memory on the graphics card is not included. For CPU, 100% means one full core.
+- Idle means after the charts have loaded. While loading, version 1.0 briefly uses about 60% of a core with software rendering.
+- Three runs each for 1.0 and 0.9.0, two for Electron. Version 1.0 played to a silent output.
+- The Intel figures are three runs on a virtual KDE screen, and one run for the full-screen player.
 
 </details>
 
 You can watch the numbers yourself: **Settings → Memory (RAM)** shows what Riff uses right now, updated every second.
 
-<div align="center">
-<img src="github/readme/memory.png" width="760" alt="The Memory page in Riff's settings, with a live RAM graph">
-</div>
-
 ## Features
 
-- **Streaming and local files**: YouTube Music, YouTube and SoundCloud without ads, plus FLAC, WAV, MP3, OGG and M4A from your computer.
-- **Synced lyrics**: word by word, with `.lrc` files, timing offset and translations.
-- **Sound tools**: 10-band equalizer, speed and pitch, reverb, bass boost, volume normalizer, presets and a sleep timer.
-- **Playlist import**: Spotify, Apple Music, Deezer, VK Music, Yandex Music, YouTube Music, TikTok and YouTube.
-- **Visualizers, themes and plugins**: colors taken from the cover art, a CSS editor and the marketplace.
+- **Streaming and local files**: YouTube Music, YouTube and SoundCloud without ads, plus FLAC, WAV, MP3, OGG, Opus and M4A from your computer.
+- **Synced lyrics**: word by word, with timing offset and translations.
+- **Sound tools**: 10-band equalizer, speed and pitch, reverb, bass boost, same loudness for every song, crossfade and a sleep timer.
+- **Library**: playlists, folders, pins, artists you follow, downloads and listening history.
+- **Playlist import** from links: Spotify, Apple Music, Yandex Music, VK Music, YouTube Music and TikTok.
+- **Full-screen player** with lyrics, a visualizer and colors taken from the cover.
+- **Mini player at the top of the screen**: hover it for controls, or jump back to the app.
+- **Wi-Fi sharing**, off by default: send a song or your library to Riff on another device.
 - **Discord status and Last.fm scrobbling.**
+- **Live RAM page** and **signed updates** from this repository.
 
-New in the Rust version:
+### What is different from 0.9.1
 
-- **Live RAM page** with a graph, a breakdown by part of the app, and a button to clear the RAM cache.
-- **Signed updates** from this repository.
-- **Mini player at the top of the screen** on Linux: hover it for controls, or jump back to the app.
-- **Three repeat modes**: off, playlist, song.
+Not in version 1.0:
+
+- JavaScript plugins and the marketplace
+- Theme layouts. CSS themes still work, but only their colors are used
+- Translated interface (it is in English)
+- Global keyboard shortcuts. Media keys work instead
+- Profile and recap pages
+- Connecting a Spotify account. Playlist links still work
+
+Your playlists, liked songs and settings are kept. If you need something from this list, stay on [0.9.1](https://github.com/arzenoxw8/riff-rust-port/releases/tag/v0.9.1).
 
 No account, no tracking, no telemetry.
 
@@ -94,28 +104,31 @@ No account, no tracking, no telemetry.
 
 ```
 riff/
-├── src-tauri/          # The app: window, tray, popup, shortcuts, updater
-├── crates/riff-core/   # Everything else: local HTTP API, streaming, lyrics, imports, storage
-├── src/renderer/       # The interface
-├── src/main, server/   # The original Electron code, kept for reference
-└── rust/               # Notes on the port
+├── crates/riff-gpui/   # The app: interface, sound engine, window, tray, updater
+├── crates/riff-core/   # Search, streaming, lyrics, imports, storage
+├── packaging/          # Linux and Windows packages
+├── src-tauri/          # The 0.9 app, kept for reference
+└── src/, server/       # The original Electron code, kept for reference
 ```
-
-The interface talks to a small HTTP server inside the app, on `127.0.0.1:38472`. [rust/PARITY.md](rust/PARITY.md) lists what was compared with the original and what was not.
 
 ## Build
 
-You need [Rust](https://rustup.rs) and the [Tauri requirements](https://v2.tauri.app/start/prerequisites/) for your system.
+You need [Rust](https://rustup.rs). On Debian and Ubuntu, also install:
+
+```bash
+sudo apt install build-essential pkg-config libasound2-dev libfontconfig-dev libfreetype-dev libwayland-dev libxkbcommon-dev libxkbcommon-x11-dev libx11-xcb-dev libxcb1-dev
+```
+
+Then:
 
 ```bash
 git clone https://github.com/arzenoxw8/riff-rust-port.git
 cd riff-rust-port
-cargo install tauri-cli --version "^2" --locked
-cd src-tauri
-cargo tauri build --no-sign --bundles deb
+cargo build --release -p riff-gpui
+packaging/deb.sh target/release/riff-gpui dist
 ```
 
-On Windows, use `--bundles nsis`.
+The Windows installer is made from `packaging/riff.nsi` with NSIS.
 
 ## About
 

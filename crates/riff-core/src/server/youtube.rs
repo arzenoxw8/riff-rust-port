@@ -1,11 +1,11 @@
 use super::text::*;
-use super::{cookies, store};
+use super::{cookies, pace, store};
 use crate::cache::{Cache, Memo};
 use crate::js::{self, Js};
 use crate::net::{Request, Response};
 use crate::{jre, logger};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicI64, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::LazyLock;
 use url::Url;
 
@@ -172,7 +172,10 @@ fn pick_audio(data: &Value, quality: &str) -> Result<String, String> {
         .iter()
         .chain(muxed)
         .filter(plain)
-        .filter(|f| f.at("mimeType").text().starts_with("audio/"))
+        .filter(|f| {
+            let mime = f.at("mimeType").text();
+            mime.starts_with("audio/") && !mime.contains("mp4a.40.5") && !mime.contains("mp4a.40.29")
+        })
         .collect();
     let chosen = if audio.is_empty() {
         muxed.iter().find(|f| f.at("itag") == &json!(18) && plain(f))
@@ -297,38 +300,52 @@ pub fn ytm_post(endpoint: &str, body: &Value, timeout_ms: u64) -> Request {
         .timeout(timeout_ms)
 }
 
-static PAUSED_UNTIL: AtomicI64 = AtomicI64::new(0);
 static STALLED: AtomicU32 = AtomicU32::new(0);
+const HELD: &str = "youtube search is resting";
 
 pub fn search_paused() -> bool {
-    js::now_ms() < PAUSED_UNTIL.load(Ordering::Relaxed)
+    pace::paused()
 }
 
 pub fn resume_search() {
-    PAUSED_UNTIL.store(0, Ordering::Relaxed);
     STALLED.store(0, Ordering::Relaxed);
-}
-
-fn pause_search(reason: &str, minutes: i64) {
-    STALLED.store(0, Ordering::Relaxed);
-    if !search_paused() {
-        logger::log("warn", &format!("youtube search {reason}, pausing it for {minutes} min"));
-    }
-    PAUSED_UNTIL.fetch_max(js::now_ms() + minutes * 60_000, Ordering::Relaxed);
+    pace::resume();
 }
 
 async fn send_search(req: Request, timeout_ms: u64) -> Result<Response, String> {
-    if search_paused() {
-        return Err("youtube search is paused".into());
+    if !pace::turn().await {
+        return Err(HELD.into());
     }
     let sent = req.send().await;
     match &sent {
-        Ok(res) if matches!(res.status(), 403 | 429) => pause_search("refused", 10),
-        Ok(res) if res.ok() => STALLED.store(0, Ordering::Relaxed),
-        Err(_) if timeout_ms >= 3000 && STALLED.fetch_add(1, Ordering::Relaxed) >= 3 => pause_search("stalled", 3),
+        Ok(res) if matches!(res.status(), 403 | 429) => pace::refused(),
+        Ok(res) if res.ok() => {
+            STALLED.store(0, Ordering::Relaxed);
+            pace::answered();
+        }
+        Err(_) if timeout_ms >= 3000 && STALLED.fetch_add(1, Ordering::Relaxed) >= 3 => {
+            STALLED.store(0, Ordering::Relaxed);
+            pace::stalled();
+        }
         _ => {}
     }
     sent
+}
+
+async fn songs(query: &str, timeout_ms: u64, retries: u32) -> Result<Vec<Value>, String> {
+    if let Some(saved) = pace::recall("songs", query, false) {
+        return Ok(saved.items().to_vec());
+    }
+    match ytm_search(query, Some(SONGS_PARAMS), timeout_ms, retries).await {
+        Ok(json) => {
+            let found = parse_songs(&json);
+            if !found.is_empty() {
+                pace::keep("songs", query, &json!(found));
+            }
+            Ok(found)
+        }
+        Err(error) => pace::recall("songs", query, true).map(|v| v.items().to_vec()).ok_or(error),
+    }
 }
 
 pub async fn ytm_search(query: &str, params: Option<&str>, timeout_ms: u64, retries: u32) -> Result<Value, String> {
@@ -346,10 +363,10 @@ pub async fn ytm_search(query: &str, params: Option<&str>, timeout_ms: u64, retr
             }
             Err(e) => e,
         };
-        if search_paused() {
+        if error == HELD || search_paused() {
             return Err(error);
         }
-        if attempt >= retries {
+        if attempt >= retries || pace::is_quiet() {
             logger::log("warn", &format!("ytmusic search error: {error}"));
             return Err(error);
         }
@@ -358,6 +375,9 @@ pub async fn ytm_search(query: &str, params: Option<&str>, timeout_ms: u64, retr
 }
 
 pub async fn ytm_browse(body: &Value, timeout_ms: u64) -> Option<Value> {
+    if pace::is_quiet() && !pace::turn().await {
+        return None;
+    }
     ytm_post("browse", body, timeout_ms).json().await
 }
 
@@ -372,6 +392,9 @@ pub async fn ytm_browse_authed(body: &Value, timeout_ms: u64) -> Option<Value> {
 }
 
 pub async fn ytm_next(body: &Value, timeout_ms: u64) -> Option<Value> {
+    if pace::is_quiet() && !pace::turn().await {
+        return None;
+    }
     ytm_post("next", body, timeout_ms).json().await
 }
 
@@ -530,9 +553,9 @@ pub async fn vibe_search(query: &str, limit: usize) -> Vec<Value> {
     if let Some(hit) = VIBE_SEARCH.get(&key) {
         return hit;
     }
-    match ytm_search(query, Some(SONGS_PARAMS), 10_000, 2).await {
-        Ok(json) => {
-            let tracks: Vec<Value> = parse_songs(&json)
+    match songs(query, 10_000, 2).await {
+        Ok(found) => {
+            let tracks: Vec<Value> = found
                 .iter()
                 .take(limit)
                 .map(|s| {
@@ -555,6 +578,7 @@ pub async fn vibe_search(query: &str, limit: usize) -> Vec<Value> {
             }
             tracks
         }
+        Err(_) if pace::is_quiet() => vec![],
         Err(_) => {
             let mut found = web_search(query, true, 40).await;
             found.truncate(limit);
@@ -585,8 +609,8 @@ impl SearchOptions {
 
 pub async fn music_search(query: &str, opts: SearchOptions) -> Vec<Value> {
     let cap = if opts.limit == 0 { usize::MAX } else { opts.limit };
-    match ytm_search(query, Some(SONGS_PARAMS), opts.timeout_ms, opts.retries).await {
-        Ok(json) => parse_songs(&json)
+    match songs(query, opts.timeout_ms, opts.retries).await {
+        Ok(found) => found
             .iter()
             .take(cap)
             .map(|s| {
@@ -595,7 +619,7 @@ pub async fn music_search(query: &str, opts: SearchOptions) -> Vec<Value> {
                 track
             })
             .collect(),
-        Err(_) if opts.fallback => {
+        Err(_) if opts.fallback && !pace::is_quiet() => {
             let mut found = web_search(query, true, 40).await;
             found.truncate(cap);
             found
@@ -605,6 +629,26 @@ pub async fn music_search(query: &str, opts: SearchOptions) -> Vec<Value> {
 }
 
 pub async fn web_search(query: &str, music_only: bool, limit: usize) -> Vec<Value> {
+    let kind = format!("web:{music_only}:{limit}");
+    let reuse = |any_age| {
+        let mut saved = pace::recall(&kind, query, any_age)?.items().to_vec();
+        for t in &mut saved {
+            t["isCached"] = json!(store::find_cached(t.at("id").text()).is_some());
+        }
+        Some(saved)
+    };
+    if let Some(saved) = reuse(false) {
+        return saved;
+    }
+    let found = fetch_web(query, music_only, limit).await;
+    if found.is_empty() {
+        return reuse(true).unwrap_or_default();
+    }
+    pace::keep(&kind, query, &json!(found));
+    found
+}
+
+async fn fetch_web(query: &str, music_only: bool, limit: usize) -> Vec<Value> {
     let body = json!({
         "context": { "client": { "clientName": "WEB", "clientVersion": "2.20250101.00.00", "hl": "en", "gl": "US" } },
         "query": query

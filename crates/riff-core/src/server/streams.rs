@@ -57,6 +57,68 @@ fn has_variant(text: &str, tokens: &[String], marker: &str) -> bool {
     format!(" {} ", tokens.join(" ")).contains(&format!(" {marker} "))
 }
 
+const ALTERED: [&str; 45] = [
+    "remix", "rmx", "nightcore", "daycore", "slowed", "sped", "speed up", "speedup", "spedup", "reverb", "karaoke", "instrumental",
+    "off vocal", "cover", "covered", "8d", "mashup", "bootleg", "flip", "edit", "repeated", "loop", "looped", "hour", "hours",
+    "extended", "live", "acoustic", "boosted", "bassboosted", "chopped", "screwed", "tribute", "parody", "acapella", "cappella",
+    "reversed", "pitched", "lofi", "lo fi", "type beat", "piano", "original speed", "歌ってみた", "リミックス",
+];
+const OPTIONAL: [&str; 4] = ["edit", "extended", "reverb", "original speed"];
+
+fn alterations(text: &str) -> Vec<&'static str> {
+    let tokens: Vec<String> = tokenize_search(text)
+        .iter()
+        .flat_map(|t| t.split(|c: char| !c.is_alphanumeric()).filter(|p| !p.is_empty()).map(str::to_string).collect::<Vec<_>>())
+        .collect();
+    let normal = normalize_search(text).nfc().collect::<String>();
+    ALTERED.into_iter().filter(|m| has_variant(&normal, &tokens, m)).collect()
+}
+
+pub fn same_version(wanted: &str, found: &str) -> bool {
+    let (wanted, found) = (alterations(wanted), alterations(found));
+    let sped = |m: &str| m.starts_with("sped") || m.starts_with("speed");
+    let has = |list: &[&str], m: &str| list.contains(&m) || (sped(m) && list.iter().any(|o| sped(o)));
+    found.iter().all(|m| has(&wanted, m) || (*m == "reverb" && has(&wanted, "slowed")))
+        && wanted.iter().all(|m| OPTIONAL.contains(m) || has(&found, m))
+}
+
+fn same_song(title: &str, found: &str) -> bool {
+    let core = jre!(r"[\(\[]\s*(?:feat\.?|ft\.?|with)\s[^)\]]*[\)\]]|\s(?:feat\.?|ft\.?)\s.*$", "i").replace_all(title, " ");
+    let core = jre!(r"(?:radio|single|album|original|video) (?:edit|version|mix)|(?:\d{4}\s+)?remaster(?:ed)?(?:\s+\d{4})?|official (?:music )?(?:video|audio)", "i").replace_all(&core, " ");
+    let (wanted, have) = (tokenize_search(&core), tokenize_search(found));
+    let squeeze = |t: &str| normalize_search(t).chars().filter(|c| c.is_alphanumeric()).collect::<String>();
+    let hits = wanted.iter().filter(|t| have.contains(t)).count();
+    let squeezed = squeeze(&core);
+    same_version(title, found)
+        && (hits * 4 >= wanted.len() * 3 || (squeezed.chars().count() > 3 && squeeze(found).contains(&squeezed)))
+}
+
+fn faithful_upload(title: &str, artist: &str, cand: &Value) -> bool {
+    const PLAIN: [&str; 24] = [
+        "official", "audio", "video", "music", "lyrics", "lyric", "visualizer", "hq", "hd", "explicit", "clean", "remaster",
+        "remastered", "original", "version", "album", "single", "full", "song", "track", "by", "the", "prod", "mv",
+    ];
+    let author = tokenize_search(&strip_topic(&cand.first(&["artist", "author", "uploader"]).string_or_empty()));
+    let artists = tokenize_search(artist);
+    if artists.is_empty() || (!author.is_empty() && author.iter().all(|t| artists.contains(t))) {
+        return true;
+    }
+    let found = jre!(r"[\(\[]?\s*\b(?:feat|ft|prod|produced by)\b.*$", "i").replace_all(cand.at("title").text(), " ");
+    let wanted = tokenize_search(title);
+    let letters = |t: &&String| t.chars().any(char::is_alphabetic);
+    tokenize_search(&found)
+        .iter()
+        .filter(letters)
+        .all(|t| wanted.contains(t) || artists.contains(t) || author.contains(t) || PLAIN.contains(&t.as_str()))
+        && !jre!(r"\s[+=x×]\s", "i").test(&found.replace(title, " "))
+}
+
+fn trusted(title: &str, artist: &str, own_id: &str, source: &Value) -> bool {
+    let (name, id) = (source.at("title").text(), source.at("id").string_or_empty());
+    title.is_empty() || name.is_empty() || (!id.is_empty() && id == own_id)
+        || (same_song(title, name) && (source.at("platform").text() != "soundcloud" || faithful_upload(title, artist, source)))
+}
+
 pub fn score_candidate(title: &str, artist: &str, duration: f64, cand: &Value) -> f64 {
     let wanted = tokenize_search(title);
     let found = tokenize_search(cand.at("title").text());
@@ -284,7 +346,7 @@ fn source_meta(cand: &Value, platform: &str) -> Value {
 impl Job {
     fn format(&self) -> &'static str {
         match self.quality.as_str() {
-            "low" => "wa[ext=m4a]/wa/ba/18/b/best",
+            "low" => "wa[acodec!=mp4a.40.5][acodec!=mp4a.40.29]/wa/ba/18/b/best",
             "high" | "max" => "ba/18/b/best",
             _ => "ba[ext=m4a]/ba[ext=webm]/ba/18/b/best",
         }
@@ -339,8 +401,12 @@ impl Job {
     }
 
     async fn soundcloud(&self, url: &str, id: &str) -> Option<String> {
-        let direct = soundcloud::direct_stream(if url.is_empty() { id } else { url }, "").await;
-        if direct.is_some() || !is_http(url) {
+        let target = if url.is_empty() { id } else { url };
+        if soundcloud::protected(target) {
+            return None;
+        }
+        let direct = soundcloud::direct_stream(target, "").await;
+        if direct.is_some() || !is_http(url) || soundcloud::protected(target) {
             return direct;
         }
         let args = ytdlp::strings(&[
@@ -429,6 +495,12 @@ impl Job {
     }
 
     async fn tier(&self, tier: &str, queries: &[String], target: &str, skip: &HashSet<String>) -> Vec<(f64, Value)> {
+        if tier != "soundcloud" && queries.len() > 1 {
+            let first = Box::pin(self.tier(tier, &queries[..1], target, skip)).await;
+            if first.first().is_some_and(|(score, _)| *score >= 60.0) || youtube::search_paused() {
+                return first;
+            }
+        }
         let jobs = queries.iter().map(|q| async move {
             match tier {
                 "ytmusic" => youtube::music_search(q, SearchOptions::quick(10, 3000)).await,
@@ -446,6 +518,15 @@ impl Job {
             }
             let key = if id.is_empty() { url } else { id };
             if key.is_empty() || !seen.insert(key) {
+                continue;
+            }
+            if !same_song(target, cand.at("title").text())
+                || (tier == "soundcloud" && !faithful_upload(target, &self.artist, &cand))
+            {
+                continue;
+            }
+            let (want, have) = (self.duration.number_or_zero(), cand.at("duration").number_or_zero());
+            if tier == "soundcloud" && want > 0.0 && have > 0.0 && (want - have).abs() > 30.0 {
                 continue;
             }
             cand["platform"] = json!(tier);
@@ -571,6 +652,14 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
     if !fresh_source && cached.is_none() && has_meta {
         cached = store::find_cached_by_meta(&title, &artist);
     }
+    let own_id = if clean.is_empty() { exact_id.clone() } else { clean.clone() };
+    let mut cached = cached.filter(|path| {
+        let id = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let indexed = store::meta_of(&id);
+        let known = indexed.at("sourceMeta").clone();
+        let saved = store::saved_source(&artist, &title).unwrap_or_default();
+        trusted(&title, &artist, &own_id, if known.truthy() { &known } else { saved.at("sourceMeta") })
+    });
     if force_ytdlp {
         if let Some(path) = cached.take() {
             let _ = std::fs::remove_file(path);
@@ -722,7 +811,15 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
         }
         failed.insert(id);
     }
+    if is_sc && !switching && !for_share && !force_ytdlp && on_soundcloud(&job.url) && !failed.contains(&job.url) {
+        let (link, id) = (job.url.clone(), job.clean_id.clone());
+        if let Some(stream) = job.soundcloud(&link, &id).await {
+            return finish(&lead, &job, Found { url: stream, id: Some(id), source: None });
+        }
+        failed.extend([link, id].into_iter().filter(|s| !s.is_empty()));
+    }
     let saved = if has_meta { store::saved_source(&job.artist, &job.title) } else { None };
+    let saved = saved.filter(|s| trusted(&job.title, &job.artist, &own_id, s.at("sourceMeta")));
     if !fresh_source && !force_ytdlp {
         if let Some(saved) = &saved {
             let id = js::trim(&saved.at("resolvedId").string_or_empty()).to_string();
@@ -793,7 +890,7 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
                     return finish(&lead, &job, found);
                 }
             }
-            rest.extend(ranked.into_iter().filter(|(s, _)| *s < 40.0 && *s > -50.0).map(|(s, c)| (s, c, tier)));
+            rest.extend(ranked.into_iter().filter(|(s, _)| *s < 40.0 && *s >= 20.0).map(|(s, c)| (s, c, tier)));
         }
         rest.sort_by(|a, b| b.0.total_cmp(&a.0));
         for (_, cand, tier) in rest.iter().take(2) {
@@ -805,7 +902,18 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
     if for_share {
         return share_fallback(&job).await;
     }
-    Reply::json(500, &json!({ "success": false, "needAuth": job.need_auth, "error": "could not extract audio stream" }))
+    let protected = soundcloud::protected(&job.url);
+    let refused = youtube::search_paused();
+    let error = match (protected, refused) {
+        (true, true) => "SoundCloud only has a copy-protected version, and YouTube is refusing searches right now",
+        (true, false) => "only a copy-protected version was found",
+        (false, true) => "YouTube is refusing searches right now, try again later",
+        _ => "the right version of this song was not found",
+    };
+    Reply::json(
+        500,
+        &json!({ "success": false, "needAuth": job.need_auth, "protected": protected, "refused": refused, "error": error }),
+    )
 }
 
 fn finish(lead: &Lead, job: &Job, found: Found) -> Reply {
@@ -1031,6 +1139,40 @@ mod tests {
         let slowed = json!({ "title": "Fever (Slowed)", "artist": "Buckshot", "duration": 230 });
         assert_eq!(score_candidate("Fever", "Buckshot", 180.0, &slowed), 0.0);
         assert_eq!(score_candidate("Fever", "Buckshot", 180.0, &json!({ "title": "" })), -999.0);
+    }
+
+    #[test]
+    fn altered_versions_are_not_the_same_song() {
+        for (wanted, found, same) in [
+            ("Nights", "frank ocean - nights (slowed+reverb)slater", false),
+            ("Ivy", "Frank Ocean - Ivy (Captain Planet Bootleg)", false),
+            ("Superpower (feat. Frank Ocean)", "Superpower - Beyoncé (feat. Frank Ocean) repeated", false),
+            ("C U Girl", "C U GiiiiiiiiRL", false),
+            ("Пойдем со мною", "[original speed]:: пойдем со мною — bigpluggssd", false),
+            ("Lost", "Lost (sped up)", false),
+            ("addiction (Slowed)", "addiction", false),
+            ("addiction (Slowed)", "addiction (slowed + reverb)", true),
+            ("Lost", "lost - frank ocean", true),
+            ("1999 (feat. Harlem)", "Hev Abi - 1999 feat. Harlem", true),
+            ("Thugged Out (feat. Kodak Black)", "Thugged Out", true),
+            ("Get Lucky (Radio Edit - feat. Pharrell Williams)", "Get Lucky (feat. Pharrell Williams)", true),
+            ("Live Forever", "Oasis - Live Forever", true),
+        ] {
+            assert_eq!(same_song(wanted, found), same, "{wanted} / {found}");
+        }
+        assert!(trusted("Ivy", "Frank Ocean", "5", &json!({ "id": "5", "title": "Ivy (Bootleg)" })));
+        assert!(!trusted("Ivy", "Frank Ocean", "7", &json!({ "id": "5", "title": "Ivy (Bootleg)" })));
+        for (title, artist, found, by, fine) in [
+            ("Ivy", "Frank Ocean", "Frank Ocean + Wizkid = Ivy", "Duncan Gerow 2", false),
+            ("Lost", "Frank Ocean", "lost - frank ocean", "swinstanley06", true),
+            ("1999 (feat. Harlem)", "Hev Abi", "Hev Abi - 1999 feat. Harlem", "tristan", true),
+            ("Dominga", "La Mave", "La Mave - Dominga Ft. Nateman", "chøwder", true),
+            ("Murder on My Mind", "YNW Melly", "YNW MELLY - MURDER ON MY MIND Prod By; SMKEXCLSV", "YNW Melly", true),
+            ("Ivy", "Frank Ocean", "Frank Ocean Ivy for my girlfriend", "someone", false),
+        ] {
+            let cand = json!({ "title": found, "artist": by });
+            assert_eq!(faithful_upload(title, artist, &cand), fine, "{found}");
+        }
     }
 
     #[test]

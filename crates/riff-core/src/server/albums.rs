@@ -4,7 +4,7 @@ use super::reply::Reply;
 use super::request::Query;
 use super::text::is_text_explicit;
 use super::youtube::{self, or_num, or_str};
-use super::{discovery, spotify};
+use super::{discovery, pace, spotify};
 use crate::cache::Memo;
 use crate::jre;
 use crate::js::{self, encode_component, Js};
@@ -442,6 +442,9 @@ pub async fn tracks(q: &Query) -> Reply {
 }
 
 async fn load_hot() -> (Value, Option<i64>) {
+    if let Some(saved) = pace::shelf("hot", 12) {
+        return (saved, Some(3_600_000));
+    }
     let data = itunes("https://api.deezer.com/chart/0/tracks?limit=40").await;
     let candidates: Vec<Value> = data
         .at("data")
@@ -481,12 +484,14 @@ async fn load_hot() -> (Value, Option<i64>) {
         return (json!({ "success": false }), None);
     }
     let title = format!("Hot picks {}", js::slice(&js::iso_from_ms(js::now_ms()), 0, 4));
-    (json!({ "success": true, "title": title, "tracks": tracks }), Some(3_600_000))
+    let body = json!({ "success": true, "title": title, "tracks": tracks });
+    pace::keep_shelf("hot", &body);
+    (body, Some(3_600_000))
 }
 
 pub async fn hot(q: &Query) -> Reply {
     let limit = q.int("limit").filter(|n| *n != 0).unwrap_or(12).clamp(1, 25) as usize;
-    let mut body = HOT.get_or("hot", load_hot).await;
+    let mut body = HOT.get_or("hot", || pace::quiet(load_hot())).await;
     if let Some(tracks) = body.get_mut("tracks").and_then(Value::as_array_mut) {
         tracks.truncate(limit);
     }

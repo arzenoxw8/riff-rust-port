@@ -1,5 +1,3 @@
-#[cfg(target_os = "linux")]
-use crate::paths::app_root;
 use crate::paths::home;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
@@ -78,7 +76,7 @@ fn write_launcher() -> io::Result<PathBuf> {
     };
     let icon_path = home().join(".local/share/icons/hicolor/512x512/apps/riff.png");
     let copied = icon_path.parent().map_or(Ok(()), fs::create_dir_all)
-        .and_then(|()| fs::copy(app_root().join("assets/riff-rust.png"), &icon_path));
+        .and_then(|()| fs::write(&icon_path, include_bytes!("../../../assets/riff-rust.png")));
     let icon = copied.map_or_else(|_| "audio-x-generic".into(), |_| icon_path.to_string_lossy().into_owned());
     let text = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Riff\nGenericName=Music Player\nComment=Riff - music player\n\

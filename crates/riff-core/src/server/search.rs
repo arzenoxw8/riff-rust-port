@@ -1,7 +1,7 @@
 use super::discovery::{dz_cover, one_or_many, LASTFM_KEY};
 use super::text::*;
 use super::youtube::{self, or_num, or_str, SearchOptions};
-use super::{soundcloud, store, streams};
+use super::{pace, soundcloud, store, streams};
 use crate::cache::Cache;
 use crate::jre;
 use crate::js::{self, encode_component, Js};
@@ -259,6 +259,19 @@ fn tagged(tracks: impl IntoIterator<Item = Value>, platform: &str) -> Vec<Value>
         .collect()
 }
 
+async fn everything(query: &str) -> Option<Value> {
+    if let Some(saved) = pace::recall("all", query, false) {
+        return Some(saved);
+    }
+    let Ok(page) = youtube::ytm_search(query, None, 1600, 0).await else { return pace::recall("all", query, true) };
+    let (artist, exact) = top_artist(&page).unwrap_or_default();
+    let found = json!({ "songs": youtube::parse_songs(&page), "artist": artist, "exact": exact });
+    if found.at("songs").truthy() && !found.at("songs").items().is_empty() {
+        pace::keep("all", query, &found);
+    }
+    Some(found)
+}
+
 async fn build(query: &str, platform: &str) -> Pool {
     let library = platform == "rifflibrary";
     let (want_sc, want_ytm) = (library || platform == "soundcloud", library || platform == "ytmusic");
@@ -266,7 +279,7 @@ async fn build(query: &str, platform: &str) -> Pool {
         if want_ytm { youtube::music_search(query, SearchOptions::quick(0, 1800)).await } else { vec![] }
     };
     let general = async {
-        if want_ytm { youtube::ytm_search(query, None, 1600, 0).await.ok() } else { None }
+        if want_ytm { everything(query).await } else { None }
     };
     let direct = async {
         if platform == "youtube" { youtube::web_search(query, false, 30).await } else { vec![] }
@@ -279,7 +292,10 @@ async fn build(query: &str, platform: &str) -> Pool {
         }
     };
     let dz_url = format!("https://api.deezer.com/search?q={}&limit=15", encode_component(query));
-    let (songs, general, direct, cloud, dz) = tokio::join!(songs, general, direct, cloud, get_json(&dz_url, 550));
+    let (mut songs, general, direct, cloud, dz) = tokio::join!(songs, general, direct, cloud, get_json(&dz_url, 550));
+    if platform == "ytmusic" && songs.is_empty() && general.is_none() && !youtube::search_paused() {
+        songs = youtube::music_search(query, SearchOptions { limit: 0, timeout_ms: 9000, retries: 0, fallback: true }).await;
+    }
     let dz_data = dz.unwrap_or_default();
     let dz_items = dz_data.at("data").items();
     let mut dz_map = HashMap::new();
@@ -301,9 +317,13 @@ async fn build(query: &str, platform: &str) -> Pool {
     }
     let general_songs: Vec<Value> = general
         .as_ref()
-        .map(|g| youtube::parse_songs(g).iter().map(|s| youtube::song_track(s, "ytmusic")).collect())
+        .map(|g| g.at("songs").items().iter().map(|s| youtube::song_track(s, "ytmusic")).collect())
         .unwrap_or_default();
-    let (mut artist, mut artist_query) = general.as_ref().and_then(top_artist).unwrap_or_default();
+    let (mut artist, mut artist_query) = general
+        .as_ref()
+        .filter(|g| g.at("artist").truthy())
+        .map(|g| (g.at("artist").string(), g.at("exact").truthy()))
+        .unwrap_or_default();
     if artist.is_empty() {
         let mut counts: indexmap::IndexMap<String, (String, usize)> = indexmap::IndexMap::new();
         for t in songs.iter().take(5).chain(general_songs.iter().take(5)) {
@@ -334,7 +354,7 @@ async fn build(query: &str, platform: &str) -> Pool {
         }
     }
     artist_query |= !artist.is_empty() && same_name(&artist, query);
-    let extra = if want_ytm && !artist.is_empty() && fold(&artist) != fold(query) {
+    let extra = if want_ytm && songs.len() < 12 && !artist.is_empty() && fold(&artist) != fold(query) {
         youtube::music_search(&artist, SearchOptions::quick(25, 750)).await
     } else {
         vec![]
@@ -429,7 +449,9 @@ pub async fn search(query: &str, platform: &str, limit: usize, offset: usize, by
         Some(pool) => pool,
         None => {
             let pool = Arc::new(build(query, platform).await);
-            POOLS.set_for(key, pool.clone(), 300_000);
+            if !pool.raw.is_empty() {
+                POOLS.set_for(key, pool.clone(), 300_000);
+            }
             pool
         }
     };
@@ -451,11 +473,16 @@ pub async fn search(query: &str, platform: &str, limit: usize, offset: usize, by
         let source = or_str(first.at("platform"), "youtube");
         tokio::spawn(async move { streams::prefetch(&url, &id, &source).await });
     }
-    json!({
+    let refused = total == 0 && platform != "soundcloud" && youtube::search_paused();
+    let mut reply = json!({
         "success": true,
         "tracks": page,
         "hasMore": offset + limit < total,
         "serverRanked": true,
         "platform": platform
-    })
+    });
+    if refused {
+        reply["paused"] = json!(true);
+    }
+    reply
 }

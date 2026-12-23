@@ -4,8 +4,9 @@ mod charts;
 mod community;
 pub mod cookies;
 mod covers;
+pub mod direct;
 mod discovery;
-mod downloads;
+pub mod downloads;
 mod html;
 mod imports;
 mod lastfm;
@@ -14,6 +15,7 @@ mod liked;
 mod lyric_sources;
 mod lyrics;
 mod media;
+mod pace;
 mod radio;
 mod reply;
 mod request;
@@ -202,7 +204,7 @@ async fn route(req: &mut Req) -> Result<Reply, BodyError> {
         "/api/albums/search" => albums::search(q).await,
         "/api/playlists/search" => albums::playlists(q).await,
         "/api/albums/tracks" | "/api/album" | "/api/album-tracks" => albums::tracks(q).await,
-        "/api/hot" => albums::hot(q).await,
+        "/api/hot" => pace::quiet(albums::hot(q)).await,
         "/api/spotify-auth-start" => spotify::start(q).await,
         "/api/spotify-callback" => spotify::callback(q).await,
         "/api/spotify-status" => spotify::status().await,
@@ -214,12 +216,21 @@ async fn route(req: &mut Req) -> Result<Reply, BodyError> {
             let by_plays = q.or("sort", "relevance") == "plays";
             Reply::ok(search::search(q.get("q"), q.or("platform", "ytmusic"), limit, offset, by_plays).await)
         }
-        "/api/vibe" if post => Reply::ok(discovery::vibe_reply(&req.payload().await?).await),
+        "/api/vibe" if post => {
+            let payload = req.payload().await?;
+            Reply::ok(pace::quiet(discovery::vibe_reply(&payload)).await)
+        },
         "/api/track-radio" if post => radio::track(&req.payload().await?).await,
         "/api/net-check" => Reply::ok(json!({ "online": youtube::online().await })),
-        "/api/trending" => charts::trending().await,
+        "/api/youtube-pace" => {
+            if q.flag("resume") {
+                youtube::resume_search();
+            }
+            Reply::ok(pace::status())
+        }
+        "/api/trending" => pace::quiet(charts::trending()).await,
         "/api/top-chart" => charts::top(q).await,
-        "/api/community-playlists" => community::handle(q).await,
+        "/api/community-playlists" => pace::quiet(community::handle(q)).await,
         "/api/community-playlist-tracks" => {
             Reply::ok(ytm::playlist_tracks(q.or("id", q.or("browseId", q.get("playlistId")))).await)
         }
@@ -346,7 +357,7 @@ async fn serve(req: hyper::Request<Incoming>) -> Result<Sent, Infallible> {
         path: parts.uri.path().to_string(),
         query: Query::parse(parts.uri.query().unwrap_or("")),
         headers: parts.headers,
-        body: Some(body),
+        body: Some(body.boxed()),
     };
     let path = req.path.clone();
     let job = tokio::spawn(async move { guarded(&mut req).await });

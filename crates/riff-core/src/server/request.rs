@@ -1,6 +1,7 @@
 use crate::js::{self, Js};
+use bytes::Bytes;
+use http_body_util::combinators::BoxBody;
 use http_body_util::BodyExt;
-use hyper::body::Incoming;
 use hyper::{HeaderMap, Method};
 use serde_json::Value;
 
@@ -34,6 +35,8 @@ impl Query {
         js::parse_int(self.get(name))
     }
 }
+
+pub type Incoming = BoxBody<Bytes, hyper::Error>;
 
 pub struct Req {
     pub method: Method,

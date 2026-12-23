@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Riff
+GenericName=Music Player
+Comment=Riff - music player
+Exec=riff-player
+TryExec=riff-player
+Icon=riff-player
+Terminal=false
+Categories=AudioVideo;Audio;Player;Music;
+StartupWMClass=riff-player
+StartupNotify=true

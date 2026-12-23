@@ -1,4 +1,4 @@
-use super::soundcloud;
+use super::{pace, soundcloud};
 use super::streams::score_candidate;
 use super::text::*;
 use super::youtube::{self, or_num, or_str, vibe_search, watch_url, yt_thumb};
@@ -458,7 +458,7 @@ pub async fn resolve(c: &Value) -> Option<Value> {
                     best = Some((score, h));
                 }
             }
-            if best.is_none() && youtube::search_paused() {
+            if best.is_none() && (pace::is_quiet() || youtube::search_paused()) {
                 let found = soundcloud::find_song(title, artist, c.at("duration").number_or_zero()).await?;
                 for field in ["id", "duration", "thumbnail", "url", "platform"] {
                     set(&mut out, field, found.at(field).clone());
@@ -738,6 +738,21 @@ pub async fn recommend(history: &[Value], favorites: &[Value], limit: usize, cli
 }
 
 pub async fn vibe_reply(payload: &Value) -> Value {
+    if !payload.at("shelf").truthy() {
+        return vibe(payload).await;
+    }
+    if let Some(saved) = pace::shelf("vibe", 6) {
+        return saved;
+    }
+    let reply = vibe(payload).await;
+    if reply.at("tracks").items().len() >= 4 {
+        pace::keep_shelf("vibe", &reply);
+        return reply;
+    }
+    pace::shelf("vibe", 24 * 30).unwrap_or(reply)
+}
+
+async fn vibe(payload: &Value) -> Value {
     let limit = payload.at("limit");
     let limit = if limit.truthy() { js::parse_int(&limit.string()).filter(|n| *n != 0).unwrap_or(10) } else { 10 };
     let limit = limit.clamp(4, 16) as usize;

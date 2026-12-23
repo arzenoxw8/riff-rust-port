@@ -179,6 +179,53 @@ pub fn cache_size(web: u64) -> Value {
     })
 }
 
+pub fn breakdown() -> Value {
+    let cache = cache_size(0);
+    let (tools, library) = (dir_size(&DATA_DIR.join("bin")), dir_size(&DATA_DIR.join("library")));
+    let part = |key: &str| cache.at(key).as_u64().unwrap_or(0);
+    let known = part("tracks") + part("covers") + part("localData") + tools + library;
+    let total = dir_size(&DATA_DIR);
+    let (disk, free) = disk(&DATA_DIR);
+    json!({
+        "tracks": part("tracks"),
+        "covers": part("covers"),
+        "lyrics": part("localData"),
+        "tools": tools,
+        "library": library,
+        "other": total.saturating_sub(known),
+        "total": total.max(known),
+        "disk": disk,
+        "free": free
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn disk(dir: &Path) -> (u64, u64) {
+    use std::os::unix::ffi::OsStrExt;
+    let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return (0, 0) };
+    unsafe {
+        let mut info: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut info) != 0 {
+            return (0, 0);
+        }
+        (info.f_blocks as u64 * info.f_frsize as u64, info.f_bavail as u64 * info.f_frsize as u64)
+    }
+}
+
+#[cfg(windows)]
+fn disk(dir: &Path) -> (u64, u64) {
+    use std::os::windows::ffi::OsStrExt;
+    let path: Vec<u16> = dir.as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, mut total) = (0, 0);
+    let ok = unsafe { windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW(path.as_ptr(), &mut free, &mut total, std::ptr::null_mut()) };
+    if ok == 0 { (0, 0) } else { (total, free) }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn disk(_: &Path) -> (u64, u64) {
+    (0, 0)
+}
+
 pub fn clear_cache() {
     for (name, path, _) in files_in(&CACHE_DIR) {
         if jre!(r"\.(opus|webm|m4a|mp3)$", "i").test(&name) {
@@ -206,4 +253,14 @@ pub fn set_cache_limit(raw: &Value) -> Value {
     let _ = fs::create_dir_all(&*DATA_DIR);
     let _ = fs::write(DATA_DIR.join("cache-limit.json"), json!({ "limitGb": limit }).to_string());
     json!({ "success": true, "limitGb": limit })
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod disk_tests {
+    #[test]
+    fn reads_the_disk() {
+        let (total, free) = super::disk(std::path::Path::new("/"));
+        assert!(total > 0 && free <= total);
+        assert_eq!(super::disk(std::path::Path::new("/no/such/folder")), (0, 0));
+    }
 }

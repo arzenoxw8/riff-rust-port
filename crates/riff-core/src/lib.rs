@@ -6,6 +6,7 @@ pub mod google;
 pub mod js;
 pub mod lan;
 pub mod launcher;
+pub mod legacy;
 pub mod local_media;
 pub mod logger;
 pub mod memory;

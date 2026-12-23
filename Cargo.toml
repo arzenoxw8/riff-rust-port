@@ -1,9 +1,9 @@
 [workspace]
 resolver = "2"
-members = ["crates/riff-core", "src-tauri"]
+members = ["crates/riff-core", "crates/riff-gpui", "src-tauri"]
 
 [workspace.package]
-version = "0.9.1"
+version = "1.0.0"
 edition = "2021"
 license = "AGPL-3.0-only"
 
@@ -13,9 +13,75 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
+[profile.dev.package.symphonia-core]
+opt-level = 3
+
+[profile.dev.package.rustfft]
+opt-level = 3
+
 [profile.release]
 opt-level = 3
 lto = "thin"
-codegen-units = 4
+codegen-units = 1
 panic = "unwind"
 strip = true
+
+[profile.release.package."naga@31.0.1"]
+opt-level = "s"
+
+[profile.release.package."zbus@4.4.0"]
+opt-level = "s"
+
+[profile.release.package."zbus@5.19.0"]
+opt-level = "s"
+
+[profile.release.package."zbus@6.8.0"]
+opt-level = "s"
+
+[profile.release.package."zvariant@4.2.0"]
+opt-level = "s"
+
+[profile.release.package."zvariant@5.15.1"]
+opt-level = "s"
+
+[profile.release.package."rustls@0.23.49"]
+opt-level = "s"
+
+[profile.release.package."h2@0.4.21"]
+opt-level = "s"
+
+[profile.release.package."hyper@1.13.1"]
+opt-level = "s"
+
+[profile.release.package."hyper-util@0.1.22"]
+opt-level = "s"
+
+[profile.release.package."reqwest@0.12.28"]
+opt-level = "s"
+
+[profile.release.package."reqwest@0.13.5"]
+opt-level = "s"
+
+[profile.release.package."regex-automata@0.4.19"]
+opt-level = "s"
+
+[profile.release.package."regex-syntax@0.8.12"]
+opt-level = "s"
+
+[profile.release.package."rusqlite@0.37.0"]
+opt-level = "s"
+
+[profile.release.package."winnow@0.7.15"]
+opt-level = "s"
+
+[profile.release.package."winnow@1.0.5"]
+opt-level = "s"
+
+[profile.release.package."toml_edit@0.22.27"]
+opt-level = "s"
+
+[profile.release.package."toml_edit@0.25.22+spec-1.1.0"]
+opt-level = "s"
+
+[profile.release.package."tokio@1.55.0"]
+opt-level = "s"

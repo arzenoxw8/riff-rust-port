@@ -1,3 +1,4 @@
+use super::streams::same_version;
 use super::text::{format_listeners, soundcloud_url};
 use super::youtube::or_str;
 use crate::cache::{lock, Cache};
@@ -12,6 +13,7 @@ const UA: &str = "Mozilla/5.0";
 
 static CLIENT_ID: LazyLock<Mutex<(String, i64)>> =
     LazyLock::new(|| Mutex::new(("tHVbSbDP4TaoMbPppngv6Tdry83vNbMQ".into(), 0)));
+static LOCKED: LazyLock<Cache<bool>> = LazyLock::new(|| Cache::new(300));
 static STREAM_META: LazyLock<Cache<Value>> = LazyLock::new(|| Cache::new(100));
 
 pub fn current_client_id() -> String {
@@ -73,14 +75,24 @@ fn is_preview(url: &str) -> bool {
     url.contains("/preview/") || url.contains("cf-preview-media")
 }
 
+fn locked(t: &Value) -> bool {
+    jre!("encrypted", "i").test(&format!("{} {}", t.at("format.protocol").text(), t.at("format.mime_type").text()))
+}
+
+fn is_protected(track: &Value) -> bool {
+    let list = track.at("media.transcodings").items();
+    !list.is_empty() && list.iter().all(locked)
+}
+
+pub fn protected(url_or_id: &str) -> bool {
+    LOCKED.get(&soundcloud_url(url_or_id)).is_some()
+}
+
 async fn transcoding(track: &Value, cid: &str) -> Option<String> {
     let list: Vec<&Value> =
-        track.at("media.transcodings").items().iter().filter(|t| !t.at("snipped").truthy()).collect();
+        track.at("media.transcodings").items().iter().filter(|t| !t.at("snipped").truthy() && !locked(t)).collect();
     let by = |protocol: &str| list.iter().copied().find(|t| t.at("format.protocol").text() == protocol);
-    let hls = list.iter().copied().find(|t| {
-        t.at("format.protocol").text() == "hls" && !jre!("encrypted", "i").test(t.at("format.mime_type").text())
-    });
-    let chosen = by("progressive").or(hls).or_else(|| list.first().copied())?;
+    let chosen = by("progressive").or_else(|| by("hls")).or_else(|| list.first().copied())?;
     let base = chosen.at("url").text();
     if base.is_empty() {
         return None;
@@ -91,13 +103,14 @@ async fn transcoding(track: &Value, cid: &str) -> Option<String> {
         if auth.is_empty() { String::new() } else { format!("&track_authorization={}", encode_component(auth)) };
     let json = Request::get(format!("{base}{sep}client_id={cid}{auth}")).ua(UA).timeout(15_000).json().await?;
     let url = json.at("url").text();
-    (!url.is_empty() && !is_preview(url)).then(|| url.to_string())
+    (!url.is_empty() && !is_preview(url) && !url.contains("/cbcs/")).then(|| url.to_string())
 }
 
 enum Lookup {
     Found(String),
     Denied,
     Missing,
+    Protected,
 }
 
 async fn lookup(url: String, cid: &str, pick: fn(&Value) -> Option<&Value>) -> Result<Lookup, String> {
@@ -110,6 +123,12 @@ async fn lookup(url: String, cid: &str, pick: fn(&Value) -> Option<&Value>) -> R
     }
     let json = res.json().await?;
     let Some(track) = pick(&json) else { return Ok(Lookup::Missing) };
+    if is_protected(track) {
+        for key in [track.at("id").string_or_empty(), soundcloud_url(track.at("permalink_url").text())] {
+            LOCKED.set(key, true);
+        }
+        return Ok(Lookup::Protected);
+    }
     Ok(match transcoding(track, cid).await {
         Some(url) => {
             remember(&url, track);
@@ -153,6 +172,7 @@ pub async fn direct_stream(url_or_id: &str, fallback_query: &str) -> Option<Stri
                     continue 'attempts;
                 }
                 Ok(Lookup::Missing) => {}
+                Ok(Lookup::Protected) => return None,
                 Err(_) => continue 'attempts,
             }
         }
@@ -216,6 +236,7 @@ fn plain(text: &str) -> String {
 
 fn is_same_song(track: &Value, title: &str, artist: &str, duration: f64) -> bool {
     let (found, by) = (plain(track.at("title").text()), plain(track.at("artist").text()));
+    let wanted = title;
     let (title, seconds) = (plain(title), track.at("duration").number_or_zero());
     let known_artist = jre!(r"[,;&/×]|feat\.?|ft\.?", "i")
         .split(artist)
@@ -223,11 +244,10 @@ fn is_same_song(track: &Value, title: &str, artist: &str, duration: f64) -> bool
         .map(|a| plain(a))
         .filter(|a| !a.is_empty())
         .any(|a| found.contains(&a) || by.contains(&a) || (by.chars().count() > 3 && a.contains(&by)));
-    let altered = |t: &str| jre!("slowed|spedup|nightcore|remix|cover|live|instrumental|karaoke|reverb|mashup").test(t);
     !title.is_empty()
         && known_artist
         && found.contains(&title)
-        && altered(&found) == altered(&title)
+        && same_version(wanted, track.at("title").text())
         && seconds >= 45.0
         && (duration <= 0.0 || (seconds - duration).abs() <= 15.0)
 }

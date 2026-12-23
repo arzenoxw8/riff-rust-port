@@ -1,0 +1,38 @@
+[package]
+name = "riff-gpui"
+version.workspace = true
+edition = "2024"
+license.workspace = true
+
+[[bin]]
+name = "riff-gpui"
+path = "src/main.rs"
+
+[dependencies]
+gpui = "0.3"
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+riff-core = { path = "../riff-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+cpal = "0.18"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "alac", "flac", "mp3", "pcm", "vorbis", "isomp4", "mkv", "ogg", "wav", "aiff", "id3v1", "id3v2", "opt-simd"] }
+symphonia-opus = "0.1"
+rustfft = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+unicode-segmentation = "1"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+smallvec = "1"
+bytes = "1"
+base64 = "0.23"
+minisign-verify = "0.3"
+tempfile = "3"
+souvlaki = { version = "0.9", default-features = false, features = ["use_zbus"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = "0.3"
+
+[target.'cfg(windows)'.dependencies]
+raw-window-handle = "0.6"
+tray-icon = { version = "0.27", default-features = false }
+
+[build-dependencies]
+embed-resource = "3"
