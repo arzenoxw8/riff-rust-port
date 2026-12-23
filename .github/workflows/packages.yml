@@ -34,6 +34,7 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 90
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
       - name: Test
         run: cargo test --release --locked --no-fail-fast -p riff-core -p riff-gpui

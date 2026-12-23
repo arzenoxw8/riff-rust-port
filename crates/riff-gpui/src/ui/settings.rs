@@ -1530,7 +1530,7 @@ impl SettingsPage {
                         .child(div().flex().flex_wrap().gap(px(7.0)).mt(px(4.0)).child(pill(format!("Version {}", updater::VERSION).into())).child(pill("Open source, AGPL 3.0".into()))),
                 ),
             group("The project", cx)
-                .child(div().mb(px(8.0)).text_size(px(15.5)).line_height(px(23.0)).child("Riff began as an Electron app. This version is rebuilt from scratch in Rust, with no browser inside. In our tests it used about a third of the memory."))
+                .child(div().mb(px(8.0)).text_size(px(15.5)).line_height(px(23.0)).child("Riff began as an Electron app. This version is rebuilt from scratch in Rust, with no browser inside. In our tests it used about a quarter of the memory."))
                 .child(
                     div()
                         .flex()

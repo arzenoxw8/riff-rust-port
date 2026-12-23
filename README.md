@@ -48,16 +48,18 @@ minisign -Vm riff-player_1.0.0_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJ
 
 ## Benchmarks
 
-Lower is better. All on the same computer, 23 December 2026.
+Lower is better. All on the same computer, 23 and 24 December 2026.
 
 | | Riff 1.0 (GPUI) | Riff 0.9.0 (WebView) | Riff 0.8.2 (Electron) |
 |---|---|---|---|
-| **Memory, idle** | **191–199 MB** | 437–446 MB | 588–596 MB |
-| **Memory, playing** | **200–213 MB** | 500–502 MB | 650–661 MB |
-| **CPU, idle** | 0.5–1.0% | 0.7–1.0% | 31% |
-| **CPU, playing** | **8–10%** | 29% | 196–198% |
+| **Memory, idle** | **151–153 MB** | 437–446 MB | 588–596 MB |
+| **Memory, playing** | **155 MB** | 500–502 MB | 650–661 MB |
+| **CPU, idle** | 0.8% | 0.7–1.0% | 31% |
+| **CPU, playing** | **10%** | 29% | 196–198% |
 
-With an Intel graphics card, which is how Riff normally runs, version 1.0 used 117–137 MB idle, and 120–139 MB and 2.8–3.5% CPU while playing. The full-screen player with lyrics and visualizer used 127–142 MB and 9% CPU. The window opened in under 0.4 seconds.
+With an Intel graphics card, which is how Riff normally runs, version 1.0 used 82–88 MB idle, and 83–90 MB and 2.2–2.5% CPU while playing. The full-screen player with lyrics and visualizer used 93 MB and 8.5% CPU. The window opened in under 0.4 seconds. In daily use with a large background picture it used 110 MB.
+
+In a 12-minute stress test that kept opening pages and scrolling, memory rose from 153 MB to 179 MB and then stayed there (software rendering).
 
 <details>
 <summary>How this was measured</summary>
@@ -65,12 +67,15 @@ With an Intel graphics card, which is how Riff normally runs, version 1.0 used 1
 - The table uses a 1400×900 virtual display with **software rendering** for all three. That hits Electron hardest, so expect a smaller CPU gap on a desktop with a working graphics card.
 - Memory is the proportional share (PSS) of every process the app starts. Memory on the graphics card is not included. For CPU, 100% means one full core.
 - Idle means after the charts have loaded. While loading, version 1.0 briefly uses about 60% of a core with software rendering.
-- Three runs each for 1.0 and 0.9.0, two for Electron. Version 1.0 played to a silent output.
-- The Intel figures are three runs on a virtual KDE screen, and one run for the full-screen player.
+- Three runs for 0.9.0, two each for 1.0 and Electron. Version 1.0 played to a silent output.
+- While a song is still loading, the loading animation uses about 50% of a core with software rendering.
+- The Intel figures are two runs on a virtual KDE screen, and one run for the full-screen player. The daily-use figure is one reading on a real desktop.
 
 </details>
 
 You can watch the numbers yourself: **Settings → Memory (RAM)** shows what Riff uses right now, updated every second.
+
+<img src="github/readme/memory.png" width="760" alt="The Memory page in Riff, with a live graph">
 
 ## Features
 
@@ -83,7 +88,7 @@ You can watch the numbers yourself: **Settings → Memory (RAM)** shows what Rif
 - **Mini player at the top of the screen**: hover it for controls, or jump back to the app.
 - **Wi-Fi sharing**, off by default: send a song or your library to Riff on another device.
 - **Discord status and Last.fm scrobbling.**
-- **Live RAM page** and **signed updates** from this repository.
+- **Live Memory and Storage pages** with graphs, and **signed updates** from this repository.
 
 ### What is different from 0.9.1
 
