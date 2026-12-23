@@ -32,7 +32,7 @@ fn nvidia_nodes(drm: &Path) -> Option<Vec<String>> {
 fn library() -> Option<PathBuf> {
     let exe = env::current_exe().ok()?;
     let dir = exe.parent()?;
-    ["../lib/Riff/libriff-gpu.so", "libriff-gpu.so"].iter().find_map(|p| dir.join(p).canonicalize().ok())
+    ["../lib/riff-player/libriff-gpu.so", "libriff-gpu.so"].iter().find_map(|p| dir.join(p).canonicalize().ok())
 }
 
 pub fn avoid_nvidia() {

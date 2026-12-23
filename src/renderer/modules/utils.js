@@ -1841,8 +1841,8 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
   (function initUpdateUI() {
     const api = window.electronAPI;
     const $ = (id) => document.getElementById(id);
-    let currentAppVersion = '0.9.0';
-    const formatDisplayVer = (v) => v || '0.9.0';
+    let currentAppVersion = '0.9.1';
+    const formatDisplayVer = (v) => v || '0.9.1';
     if (api && api.getAppVersion) {
       api.getAppVersion().then((v) => {
         if (v) {
@@ -1929,7 +1929,7 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
       if (!manualUpdateCheck && rawVer && ignoredVer === rawVer) return;
 
       const displayVer = 'v' + rawVer;
-      if (verEl) verEl.textContent = displayVer || 'v0.9.0';
+      if (verEl) verEl.textContent = displayVer || 'v0.9.1';
       if (timeEl) timeEl.textContent = formatRelativeReleaseTime(info?.publishedAt || info?.releaseDate || '');
       const changelogLink = document.getElementById('update-changelog-link');
       const releaseUrl = info?.htmlUrl || info?.url || (rawVer ? `https://github.com/arzenoxw8/riff-rust-port/releases/tag/v${rawVer}` : 'https://github.com/arzenoxw8/riff-rust-port/releases');

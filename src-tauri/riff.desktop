@@ -1,7 +1,7 @@
 [Desktop Entry]
 Type=Application
 Version=1.0
-Name={{name}}
+Name=Riff
 GenericName=Music Player
 Comment={{comment}}
 Exec={{exec}} %U
@@ -9,5 +9,5 @@ TryExec={{exec}}
 Icon={{icon}}
 Terminal=false
 Categories=AudioVideo;Audio;Player;Music;
-StartupWMClass=riff
+StartupWMClass=riff-player
 StartupNotify=true

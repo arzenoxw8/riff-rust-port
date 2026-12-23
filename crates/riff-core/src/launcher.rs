@@ -83,9 +83,10 @@ fn write_launcher() -> io::Result<PathBuf> {
     let text = format!(
         "[Desktop Entry]\nType=Application\nVersion=1.0\nName=Riff\nGenericName=Music Player\nComment=Riff - music player\n\
          Exec={} %U\nTryExec={}\nIcon={icon}\nTerminal=false\nCategories=AudioVideo;Audio;Player;Music;\n\
-         StartupWMClass=riff\nStartupNotify=true\n",
+         StartupWMClass={}\nStartupNotify=true\n",
         quote(&exe),
-        exe.display()
+        exe.display(),
+        env::current_exe()?.file_name().unwrap_or_default().to_string_lossy()
     );
     let path = installed_path();
     path.parent().map_or(Ok(()), fs::create_dir_all)?;

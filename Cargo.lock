@@ -3501,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "riff"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "cfonts",
  "gtk",
@@ -3522,7 +3522,7 @@ dependencies = [
 
 [[package]]
 name = "riff-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",

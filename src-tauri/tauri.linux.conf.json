@@ -1,0 +1,13 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "riff-player",
+  "mainBinaryName": "riff-player",
+  "bundle": {
+    "linux": {
+      "deb": {
+        "conflicts": ["riff (<< 1.0)"],
+        "replaces": ["riff (<< 1.0)"]
+      }
+    }
+  }
+}

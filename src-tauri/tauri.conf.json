@@ -45,8 +45,8 @@
         "priority": "optional",
         "desktopTemplate": "riff.desktop",
         "files": {
-          "/usr/share/doc/riff/copyright": "copyright",
-          "/usr/lib/Riff/libriff-gpu.so": "gen/libriff-gpu.so"
+          "/usr/share/doc/riff-player/copyright": "copyright",
+          "/usr/lib/riff-player/libriff-gpu.so": "gen/libriff-gpu.so"
         },
         "depends": [
           "libc6 (>= 2.34)",

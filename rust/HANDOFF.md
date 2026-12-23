@@ -57,6 +57,8 @@ Both 0.9.0 and the last 0.8.2 build use about 50 MB more than the first measurem
 
 ## Releasing
 
+The Linux package and program are named `riff-player` (`src-tauri/tauri.linux.conf.json`). Ubuntu ships an unrelated `riff` package with a higher version, so apt replaced ours with it on every upgrade.
+
 1. Raise `version` in the root `Cargo.toml`.
 2. Set `TAURI_SIGNING_PRIVATE_KEY` to the contents of the private key and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` to an empty string, then run `tauri build`. It writes a `.sig` beside each package.
 3. Write `latest.json` with `version`, `notes`, `pub_date` and `platforms`, where `linux-x86_64` and `windows-x86_64` each have the package `url` and the contents of its `.sig` as `signature`.

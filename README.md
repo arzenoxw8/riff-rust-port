@@ -25,8 +25,10 @@ Get the latest version from [Releases](https://github.com/arzenoxw8/riff-rust-po
 
 | System | File | Install |
 |---|---|---|
-| Debian, Ubuntu and similar | `Riff_x.y.z_amd64.deb` | `sudo apt install ./Riff_x.y.z_amd64.deb` |
+| Debian, Ubuntu and similar | `riff-player_x.y.z_amd64.deb` | `sudo apt install ./riff-player_x.y.z_amd64.deb` |
 | Windows 10 and 11 | `Riff_x.y.z_x64-setup.exe` | Run it |
+
+On Linux the package and command are called `riff-player`, because Ubuntu and Debian already have an unrelated package named `riff`.
 
 On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate. The Windows version has been tested under Wine only, not yet on a real Windows PC. Please report anything that looks wrong.
 
@@ -37,8 +39,8 @@ Riff checks this repository for new releases and offers to install them. You can
 To check a download yourself with [minisign](https://jedisct1.github.io/minisign/):
 
 ```bash
-base64 -d Riff_0.9.0_amd64.deb.sig > riff.minisig
-minisign -Vm Riff_0.9.0_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
+base64 -d riff-player_0.9.1_amd64.deb.sig > riff.minisig
+minisign -Vm riff-player_0.9.1_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
 ```
 
 ## Benchmarks
