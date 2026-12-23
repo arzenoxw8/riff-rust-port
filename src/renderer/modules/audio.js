@@ -2929,7 +2929,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
   async function ensureAutoplayBuffer(force = false) {
     if (state._trackRadioLoading) return 0;
     if (!autoplayEnabled() || !state.currentTrack || state.myWaveActive) return 0;
-    if (!force && state.isRepeat) return 0;
+    if (!force && (state.isRepeat || state.isRepeatAll)) return 0;
     if (!Array.isArray(state.queue)) state.queue = [];
     if (!force && state.queue.length === 0) return 0;
     if (!isQueueAtEnd()) {
@@ -2985,7 +2985,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
   function maybePrepareAutoplay(force = false) {
     if (state._trackRadioLoading) return;
     if (!autoplayEnabled() || state.myWaveActive) return;
-    if (!force && state.isRepeat) return;
+    if (!force && (state.isRepeat || state.isRepeatAll)) return;
     if (!state.currentTrack || !Array.isArray(state.queue)) return;
     if (!force && state.queue.length === 0) return;
     if (!isQueueAtEnd()) return;
@@ -3732,6 +3732,11 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
     if (_isSkippingNext) return;
     if (syncState && syncState.active) return;
     if (state.queue.length === 0) {
+      if (state.currentTrack && state.isRepeatAll) {
+        el.nativeAudio.currentTime = 0;
+        playSmooth();
+        return;
+      }
       if (state.currentTrack && autoplayEnabled() && !state.myWaveActive) {
         _isSkippingNext = true;
         try {
@@ -3798,7 +3803,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
               return true;
             });
           }
-          if (pool.length === 0 && !state.myWaveActive && autoplayEnabled()) {
+          if (pool.length === 0 && !state.myWaveActive && !state.isRepeatAll && autoplayEnabled()) {
             if (await startAutoplay()) return;
           }
         }
@@ -3869,7 +3874,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
           }
         }
 
-        if (!state.myWaveActive && autoplayEnabled()) {
+        if (!state.myWaveActive && !state.isRepeatAll && autoplayEnabled()) {
           if (await startAutoplay()) return;
         }
 
@@ -6005,7 +6010,7 @@ window.rememberWaveShown = window.rememberWaveShown || function(fresh) {};
           }, false, i + 1));
         });
       } else {
-        if (typeof autoplayEnabled === 'function' && autoplayEnabled() && !state.isRepeat && !state.myWaveActive && typeof isQueueAtEnd === 'function' && isQueueAtEnd() && state.queue && state.queue.length > 0 && !state._autoplayBuffering && typeof maybePrepareAutoplay === 'function') {
+        if (typeof autoplayEnabled === 'function' && autoplayEnabled() && !state.isRepeat && !state.isRepeatAll && !state.myWaveActive && typeof isQueueAtEnd === 'function' && isQueueAtEnd() && state.queue && state.queue.length > 0 && !state._autoplayBuffering && typeof maybePrepareAutoplay === 'function') {
           maybePrepareAutoplay(false);
         }
         const empty = document.createElement('div');

@@ -1841,8 +1841,8 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
   (function initUpdateUI() {
     const api = window.electronAPI;
     const $ = (id) => document.getElementById(id);
-    let currentAppVersion = '0.8.2';
-    const formatDisplayVer = (v) => v || '0.8.2';
+    let currentAppVersion = '0.9.0';
+    const formatDisplayVer = (v) => v || '0.9.0';
     if (api && api.getAppVersion) {
       api.getAppVersion().then((v) => {
         if (v) {
@@ -1868,7 +1868,7 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
     const originalBtnHtml = btn ? btn.innerHTML : 'Check for updates';
     let manualUpdateCheck = false;
     let checkTimeoutId = null;
-    let fallbackReleaseUrl = 'https://github.com/rootscripts/riff/releases/latest';
+    let fallbackReleaseUrl = 'https://github.com/arzenoxw8/riff-rust-port/releases/latest';
     let canNativeInstall = false;
 
     let latestUpdateInfo = null;
@@ -1928,11 +1928,11 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
       const ignoredVer = localStorage.getItem('riff_ignored_update_ver') || '';
       if (!manualUpdateCheck && rawVer && ignoredVer === rawVer) return;
 
-      const displayVer = rawVer.endsWith('.0.0') ? ('v' + rawVer.slice(0, -4)) : (rawVer.endsWith('.0') ? ('v' + rawVer.slice(0, -2)) : ('v' + rawVer));
-      if (verEl) verEl.textContent = displayVer || 'v0.8.2';
+      const displayVer = 'v' + rawVer;
+      if (verEl) verEl.textContent = displayVer || 'v0.9.0';
       if (timeEl) timeEl.textContent = formatRelativeReleaseTime(info?.publishedAt || info?.releaseDate || '');
       const changelogLink = document.getElementById('update-changelog-link');
-      const releaseUrl = info?.htmlUrl || info?.url || (rawVer ? `https://github.com/rootscripts/riff/releases/tag/v${rawVer}` : 'https://github.com/rootscripts/riff/releases');
+      const releaseUrl = info?.htmlUrl || info?.url || (rawVer ? `https://github.com/arzenoxw8/riff-rust-port/releases/tag/v${rawVer}` : 'https://github.com/arzenoxw8/riff-rust-port/releases');
       if (changelogLink) {
         changelogLink.href = releaseUrl;
         changelogLink.onclick = (ev) => {
@@ -1991,143 +1991,28 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
       }
     }
 
-    function parseSemver(v) {
-      if (!v) return { major: 0, minor: 0, patch: 0, prerelease: null };
-      const str = String(v).trim().replace(/^v/i, '');
-      const [verPart] = str.split('+');
-      const [corePart, ...preParts] = verPart.split('-');
-      const prerelease = preParts.length ? preParts.join('-') : null;
-      const nums = corePart.split('.').map(n => parseInt(n, 10) || 0);
-      return {
-        major: nums[0] || 0,
-        minor: nums[1] || 0,
-        patch: nums[2] || 0,
-        prerelease
-      };
-    }
-
-    function isNewerVersion(latest, current) {
-      const l = parseSemver(latest);
-      const c = parseSemver(current);
-      if (c.major >= 40 && l.major < 40) return true;
-      if (l.major !== c.major) return l.major > c.major;
-      if (l.minor !== c.minor) return l.minor > c.minor;
-      if (l.patch !== c.patch) return l.patch > c.patch;
-      if (!l.prerelease && c.prerelease) return true;
-      if (l.prerelease && !c.prerelease) return false;
-      if (l.prerelease && c.prerelease) {
-        const lParts = l.prerelease.split('.');
-        const cParts = c.prerelease.split('.');
-        for (let i = 0; i < Math.max(lParts.length, cParts.length); i++) {
-          const lp = lParts[i];
-          const cp = cParts[i];
-          if (lp === undefined) return false;
-          if (cp === undefined) return true;
-          if (lp === cp) continue;
-          const ln = Number(lp);
-          const cn = Number(cp);
-          if (!Number.isNaN(ln) && !Number.isNaN(cn)) {
-            if (ln !== cn) return ln > cn;
-          } else {
-            const cmp = String(lp).localeCompare(String(cp));
-            if (cmp !== 0) return cmp > 0;
-          }
-        }
-      }
-      return false;
-    }
-
-    async function checkDirectFromRenderer() {
-      try {
-        if (!navigator.onLine) {
-          restoreButton();
-          showToast('Could not check for updates: No internet connection', 'error');
-          return;
-        }
-        if (api && api.getAppVersion) {
-          try {
-            const v = await api.getAppVersion();
-            if (v) currentAppVersion = v;
-          } catch (_) {}
-        }
-        const cacheBuster = Date.now();
-        const res = await fetch(`https://api.github.com/repos/rootscripts/riff/releases/latest?_=${cacheBuster}`, {
-          headers: {
-            'User-Agent': 'Riff-Player',
-            'Accept': 'application/vnd.github.v3+json',
-            'Cache-Control': 'no-cache, no-store, must-revalidate',
-            'Pragma': 'no-cache',
-            'Expires': '0'
-          }
-        });
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        const latestVersion = (json.tag_name || '').replace(/^v/i, '').trim();
-        fallbackReleaseUrl = json.html_url || 'https://github.com/rootscripts/riff/releases/latest';
-        if (isNewerVersion(latestVersion, currentAppVersion)) {
-          latestUpdateInfo = {
-            version: latestVersion,
-            releaseNotes: json.body || '',
-            publishedAt: json.published_at || '',
-            htmlUrl: fallbackReleaseUrl,
-            canInstall: false
-          };
-          populateOtaUpdateSheet(latestUpdateInfo);
-          restoreButton();
-          showToast(`Update available: v${latestVersion}`, 'info');
-        } else {
-          restoreButton();
-          showToast('You are using the latest version of Riff!', 'success');
-        }
-      } catch (err) {
-        restoreButton();
-        showToast('Could not check for updates', 'error');
-      }
-    }
-
-    if (btn) {
-      btn.addEventListener('click', async () => {
-        if (manualUpdateCheck) return;
-        manualUpdateCheck = true;
+    async function checkForUpdates(manual) {
+      if (!api || !api.checkForUpdates || manualUpdateCheck) return;
+      manualUpdateCheck = manual;
+      if (manual && btn) {
         btn.disabled = true;
-        btn.innerHTML = `<svg class="riff-g-spinner sm" style="margin-right:8px;" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9.5" pathLength="100" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round"/></svg><span>Checking...</span>`;
-
-        if (api && api.checkForUpdates) {
-          try { api.checkForUpdates().catch(() => {}); } catch (_) {}
-        }
-        await checkDirectFromRenderer();
-      });
+        btn.textContent = typeof t === 'function' ? t('Checking...') : 'Checking...';
+      }
+      const result = await api.checkForUpdates().catch((error) => ({ error: String(error) }));
+      restoreButton();
+      if (!manual) return;
+      if (result.error) showToast('Could not check for updates', 'error');
+      else if (!result.available) showToast('You are using the latest version of Riff!', 'success');
     }
+
+    if (btn) btn.addEventListener('click', () => checkForUpdates(true));
+    setTimeout(() => checkForUpdates(false), 8000);
+    setInterval(() => checkForUpdates(false), 6 * 60 * 60 * 1000);
 
     if (api && api.onUpdateAvailable) {
-      api.onUpdateAvailable(async (info) => {
-        restoreButton();
+      api.onUpdateAvailable((info) => {
         latestUpdateInfo = { ...(info || {}) };
         canNativeInstall = !!info?.canInstall;
-
-        const hasImg = latestUpdateInfo.releaseNotes && /<img/i.test(latestUpdateInfo.releaseNotes);
-        const hasPublishedAt = !!latestUpdateInfo.publishedAt;
-
-        if (!hasImg || !hasPublishedAt) {
-          try {
-            const res = await fetch(`https://api.github.com/repos/rootscripts/riff/releases/latest?_=${Date.now()}`, {
-              headers: {
-                'User-Agent': 'Riff-Player',
-                'Accept': 'application/vnd.github.v3+json',
-                'Cache-Control': 'no-cache, no-store, must-revalidate',
-                'Pragma': 'no-cache',
-                'Expires': '0'
-              }
-            });
-            if (res.ok) {
-              const gh = await res.json();
-              if (gh.body) latestUpdateInfo.releaseNotes = gh.body;
-              if (gh.published_at) latestUpdateInfo.publishedAt = gh.published_at;
-              if (gh.html_url) latestUpdateInfo.htmlUrl = gh.html_url;
-              if (gh.tag_name && !latestUpdateInfo.version) latestUpdateInfo.version = gh.tag_name;
-            }
-          } catch (_) {}
-        }
 
         populateOtaUpdateSheet(latestUpdateInfo);
       });
@@ -2180,7 +2065,7 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
         }
         if (isWaitingToRestart) {
           isWaitingToRestart = false;
-          if (errObj && errObj.message && /SHA/i.test(errObj.message)) {
+          if (errObj && errObj.message && /signature|signed|SHA|cancel/i.test(errObj.message)) {
             showToast(errObj.message, 'error');
             return;
           }
@@ -2193,8 +2078,6 @@ window.verifyAndApplyPromocode = verifyAndApplyPromocode;
               }
             } catch (_) {}
           }
-        } else if (wasManual) {
-          showToast('Could not check for updates', 'error');
         }
       });
     }

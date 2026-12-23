@@ -284,6 +284,7 @@ if (!window._riffExactFetch && typeof window.fetch === 'function') {
     isMuted: localStorage.getItem('riff_muted') === '1',
     volume: savedVolume,
     isRepeat: localStorage.getItem('riff_repeat') === '1',
+    isRepeatAll: localStorage.getItem('riff_repeat') === '2',
     isShuffle: localStorage.getItem('riff_shuffle') === '1',
     isAutoRemix: false,
     myWaveActive: false,
@@ -6244,11 +6245,18 @@ function bindCoverHoldZoom(wrapEl) {
   }
 
   if (el.btnRepeat) {
-    el.btnRepeat.classList.toggle('active', state.isRepeat);
+    const showRepeatMode = () => {
+      el.btnRepeat.classList.toggle('active', state.isRepeat || state.isRepeatAll);
+      el.btnRepeat.classList.toggle('repeat-one', state.isRepeat);
+      el.btnRepeat.title = state.isRepeat ? 'Repeat song' : state.isRepeatAll ? 'Repeat playlist' : 'Repeat';
+    };
+    showRepeatMode();
     el.btnRepeat.addEventListener('click', () => {
-      state.isRepeat = !state.isRepeat;
-      localStorage.setItem('riff_repeat', state.isRepeat ? '1' : '0');
-      el.btnRepeat.classList.toggle('active', state.isRepeat);
+      const wasAll = state.isRepeatAll;
+      state.isRepeatAll = !wasAll && !state.isRepeat;
+      state.isRepeat = wasAll;
+      localStorage.setItem('riff_repeat', state.isRepeat ? '1' : state.isRepeatAll ? '2' : '0');
+      showRepeatMode();
       if (typeof window.refreshQueuePanel === 'function') {
         try { window.refreshQueuePanel(); } catch (_) {}
       }
@@ -7426,12 +7434,7 @@ function bindCoverHoldZoom(wrapEl) {
       </div>
     `;
 
-    const m3Group = aboutSec.querySelector('.m3-group');
-    if (m3Group) {
-      aboutSec.insertBefore(group, m3Group);
-    } else {
-      aboutSec.appendChild(group);
-    }
+    aboutSec.appendChild(group);
 
     const btnCoffee = group.querySelector('#btn-support-buy-coffee');
     if (btnCoffee) {
@@ -8429,6 +8432,7 @@ function bindCoverHoldZoom(wrapEl) {
   }
 
   var RIFF_APP_ICONS = [
+    { id: 'riff-rust-mark.svg', label: 'Rust' },
     { id: '01-default.svg', label: 'Default' },
     { id: '02-editor.svg', label: 'Editor' },
     { id: '03-orbit.svg', label: 'Orbit' },
@@ -8453,7 +8457,7 @@ function bindCoverHoldZoom(wrapEl) {
   window.RIFF_APP_ICONS = RIFF_APP_ICONS;
 
   function resolveAppIconSrc(val) {
-    if (!val) return '../../assets/02-editor.svg';
+    if (!val) return '../../assets/riff-rust-mark.svg';
     if (val.startsWith('file:') || val.startsWith('http') || val.startsWith('data:')) return val;
     return '../../assets/' + val.replace(/^.*assets\//, '');
   }
@@ -8508,7 +8512,7 @@ function bindCoverHoldZoom(wrapEl) {
     img.src = imgSrc;
   }
   function applyHomeAppIcon(val) {
-    const chosen = val || localStorage.getItem('riff_app_icon') || '02-editor.svg';
+    const chosen = val || localStorage.getItem('riff_app_icon') || 'riff-rust-mark.svg';
     localStorage.setItem('riff_app_icon', chosen);
     const resolved = resolveAppIconSrc(chosen);
     const homeImg = document.getElementById('nav-home-app-icon');
@@ -8541,7 +8545,7 @@ function bindCoverHoldZoom(wrapEl) {
     updateHomeBannerColorsFromIcon(resolved);
   }
   function initAppIconPicker() {
-    const saved = localStorage.getItem('riff_app_icon') || '02-editor.svg';
+    const saved = localStorage.getItem('riff_app_icon') || 'riff-rust-mark.svg';
     applyHomeAppIcon(saved);
   }
   initAppIconPicker();
@@ -8554,7 +8558,7 @@ function bindCoverHoldZoom(wrapEl) {
     if (searchBox && nav.firstElementChild !== searchBox) {
       nav.insertBefore(searchBox, nav.firstElementChild);
     }
-    const order = ['interface', 'theme', 'banners', 'tracks', 'integrations', 'storage', 'about', 'advanced', 'custom-themes', 'plugins', 'marketplace'];
+    const order = ['interface', 'theme', 'banners', 'tracks', 'integrations', 'storage', 'memory', 'about', 'advanced', 'custom-themes', 'plugins', 'marketplace'];
     const buttons = Array.from(nav.querySelectorAll('.settings-nav-btn'));
     if (!buttons.length) return;
     const btnMap = new Map();
@@ -16493,7 +16497,7 @@ function bindCoverHoldZoom(wrapEl) {
       </div>
       <div class="riff-recap-pc-content">
         <div class="riff-recap-pc-left">
-          <img class="riff-recap-bare-logo" src="../../assets/riff.svg" alt="Riff" draggable="false">
+          <img class="riff-recap-bare-logo" src="../../assets/riff-rust-mark.svg" alt="Riff" draggable="false">
           <div class="riff-recap-text-col">
             <span class="riff-recap-badge" id="riff-recap-pc-period">2026 YEARLY RECAP</span>
             <h3 class="riff-recap-title" data-i18n>Your Riff Recap is here</h3>

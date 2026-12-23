@@ -5380,8 +5380,10 @@ window.updateLyricsBadge = updateLyricsBadge;
   if (btnTvkRepeat && el.btnRepeat) {
     btnTvkRepeat.addEventListener('click', () => el.btnRepeat.click());
     btnTvkRepeat.classList.toggle('active', el.btnRepeat.classList.contains('active'));
+    btnTvkRepeat.classList.toggle('repeat-one', el.btnRepeat.classList.contains('repeat-one'));
     const obsRepeat = new MutationObserver(() => {
       btnTvkRepeat.classList.toggle('active', el.btnRepeat.classList.contains('active'));
+      btnTvkRepeat.classList.toggle('repeat-one', el.btnRepeat.classList.contains('repeat-one'));
     });
     obsRepeat.observe(el.btnRepeat, { attributes: true, attributeFilter: ['class'] });
   }
