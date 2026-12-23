@@ -89,8 +89,8 @@ Section
   !insertmacro WaitForRiff
   SetOutPath "$INSTDIR"
   File "/oname=riff.exe" "${BINARY}"
-  File "/oname=LICENSE.txt" "${ROOT}/LICENSE"
-  File "/oname=Inter-OFL.txt" "${ROOT}/crates/riff-gpui/assets/fonts/OFL.txt"
+  File "/oname=LICENSE.txt" "${ROOT}\LICENSE"
+  File "/oname=Inter-OFL.txt" "${ROOT}\crates\riff-gpui\assets\fonts\OFL.txt"
   ${If} ${FileExists} "$INSTDIR\app\src\renderer\*.*"
     RMDir /r "$INSTDIR\app"
   ${EndIf}

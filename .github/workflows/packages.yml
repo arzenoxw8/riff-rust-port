@@ -36,10 +36,19 @@ jobs:
     steps:
       - run: git config --global core.autocrlf false
       - uses: actions/checkout@v4
+      - uses: actions/cache/restore@v4
+        with:
+          path: target
+          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: windows-${{ hashFiles('Cargo.lock') }}-
       - name: Test
         run: cargo test --release --locked --no-fail-fast -p riff-core -p riff-gpui
       - name: Build
         run: cargo build --release --locked -p riff-gpui
+      - uses: actions/cache/save@v4
+        with:
+          path: target
+          key: windows-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
       - name: Package
         shell: pwsh
         run: |
