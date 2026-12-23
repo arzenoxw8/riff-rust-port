@@ -410,6 +410,7 @@ mod tests {
 
     #[test]
     fn resolves_dots() {
-        assert_eq!(resolve("/a/b/../c/./d"), PathBuf::from("/a/c/d"));
+        let root = env::temp_dir();
+        assert_eq!(resolve(root.join("b/../c/./d")), root.join("c").join("d"));
     }
 }
