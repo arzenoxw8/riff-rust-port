@@ -1,5 +1,6 @@
 use crate::theme::theme;
-use gpui::{
+use crate::widgets::touched;
+use gpui::{prelude::FluentBuilder, 
     AppContext, Bounds, Context, DragMoveEvent, Empty, EventEmitter, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, PathBuilder, Pixels,
     Point, Render, StatefulInteractiveElement, Styled, Window, canvas, div, linear_color_stop, linear_gradient, point, px,
 };
@@ -36,6 +37,13 @@ impl Equalizer {
         let level = 1.0 - ((f32::from(at.y - self.bounds.top()) - EDGE) / (height - 2.0 * EDGE)).clamp(0.0, 1.0);
         self.bands[band] = ((level * 2.0 - 1.0) * RANGE * 2.0).round() / 2.0;
         cx.emit(Changed { done: false });
+        cx.notify();
+    }
+
+    #[cfg(phone)]
+    fn nudge(&mut self, band: usize, by: f32, cx: &mut Context<Self>) {
+        self.bands[band] = (self.bands[band] + by).clamp(-RANGE, RANGE);
+        cx.emit(Changed { done: true });
         cx.notify();
     }
 
@@ -95,6 +103,18 @@ impl Render for Equalizer {
                 }
             },
         );
+        let (whole, places) = (cx.entity().downgrade(), self.bands);
+        let finger = touched(
+            move |at, area| spots(&places, area).iter().any(|s| f32::from(s.x - at.x).abs() < 17.0 && f32::from(s.y - at.y).abs() < 32.0),
+            move |at, done, cx| {
+                let _ = whole.update(cx, |e, cx| {
+                    e.reach(at, cx);
+                    if done {
+                        e.release(cx);
+                    }
+                });
+            },
+        );
         let row = |names: Vec<String>| div().flex().w_full().children(names.into_iter().map(|n| div().flex_1().flex().justify_center().child(n)));
         div()
             .flex()
@@ -106,6 +126,7 @@ impl Render for Equalizer {
             .child(
                 div()
                     .id("bands")
+                    .relative()
                     .h(px(150.0))
                     .w_full()
                     .cursor_pointer()
@@ -122,7 +143,22 @@ impl Render for Equalizer {
                             this.reach(event.event.position, cx);
                         }
                     }))
-                    .child(plot.size_full()),
+                    .child(plot.size_full())
+                    .child(finger)
+                    .map(|d| {
+                        #[cfg(phone)]
+                        if crate::widgets::tv() {
+                            let whole = cx.entity().downgrade();
+                            let bar = |i: usize| {
+                                let whole = whole.clone();
+                                div().id(("band", i)).relative().flex_1().h_full().child(crate::remote::upright(move |by, cx| {
+                                    let _ = whole.update(cx, |e, cx| e.nudge(i, by, cx));
+                                }))
+                            };
+                            return d.child(div().absolute().inset_0().flex().gap(px(6.0)).children((0..10).map(bar)));
+                        }
+                        d
+                    }),
             )
             .child(row(LABELS.map(String::from).to_vec()))
     }

@@ -6,7 +6,7 @@ use crate::motion::hover;
 use crate::pictures::{Paint, backdrop, cover};
 use crate::theme::theme;
 use crate::track::Song;
-use crate::widgets::{chip, icon, icon_button};
+use crate::widgets::{Aim, here_first, PHONE, chip, icon, icon_button};
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     div, prelude::FluentBuilder, px,
@@ -114,7 +114,7 @@ impl Side {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div().id(("person", i)).truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().child(name).on_click(move |_, _, cx| go(Page::Artist(open.clone().into()), cx)),
+                                div().id(("person", i)).truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).aim().child(name).on_click(move |_, _, cx| go(Page::Artist(open.clone().into()), cx)),
                             )
                             .child(small(roles.join(" • "))),
                     )
@@ -128,7 +128,7 @@ impl Side {
                                 .rounded_full()
                                 .border_1()
                                 .border_color(t.muted)
-                                .cursor_pointer()
+                                .aim()
                                 .hover(|s| s.border_color(t.text))
                                 .text_size(px(14.5))
                                 .font_weight(FontWeight::SEMIBOLD)
@@ -149,7 +149,7 @@ impl Side {
                         .flex()
                         .items_center()
                         .gap(px(10.0))
-                        .cursor_pointer()
+                        .aim()
                         .child(cover(picture, 40.0))
                         .child(div().flex_1().min_w_0().child(small("Album".into())).child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(title)))
                         .on_click(move |_, _, cx| go(Page::Album(album.clone()), cx)),
@@ -185,7 +185,7 @@ impl Side {
                         .px(px(8.0))
                         .py(px(6.0))
                         .child(div().flex_1().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).child("Up next"))
-                        .child(div().id("all-next").cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted).hover(|s| s.text_color(t.text)).child("Open queue").on_click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_drawer(super::drawer::Kind::Next, cx)))),
+                        .child(div().id("all-next").aim().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted).hover(|s| s.text_color(t.text)).child("Open queue").on_click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_drawer(super::drawer::Kind::Next, cx)))),
                 )
                 .children(next.into_iter().map(|(i, song)| super::drawer::small_row(i, &song, true, false, cx).on_click(move |_, _, cx| core(cx).player.update(cx, |p, cx| p.play_at(i, cx)))))
         });
@@ -196,7 +196,7 @@ impl Side {
                 .relative()
                 .rounded(px(16.0))
                 .shadow_lg()
-                .cursor_pointer()
+                .aim()
                 .child(cover(picture, art).round(16.0))
                 .child(div().absolute().inset_0().rounded(px(16.0)).bg(gpui::black().opacity(0.4 * part)))
                 .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(part).child(
@@ -222,12 +222,12 @@ impl Side {
                                 .h(px(28.0))
                                 .mb(px(12.0))
                                 .child(div().flex_1().text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD).child("Now playing"))
-                                .when(!self.core.store.read(cx).flag("riff_lyrics_fullscreen_only", true), |d| {
+                                .when(!PHONE && !self.core.store.read(cx).flag("riff_lyrics_fullscreen_only", true), |d| {
                                     d.child(chip("words", "Lyrics", false, cx).on_click(cx.listener(|this, _, _, cx| this.show(Mode::Lyrics, cx))))
                                 })
                                 .child(icon_button("side-shut", "close").size(28.0, 11.0).tip("Close").click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_side(Mode::Now, cx)))),
                         )
-                        .child(big)
+                        .when(!PHONE, |d| d.child(big))
                         .child(
                             div()
                                 .flex()
@@ -257,7 +257,7 @@ fn source(platform: &str) -> String {
     match platform {
         "youtube" | "ytmusic" => "YouTube".into(),
         "soundcloud" => "SoundCloud".into(),
-        "local" => "This computer".into(),
+        "local" => here_first(),
         "" => "Unknown".into(),
         other => other[..1].to_uppercase() + &other[1..],
     }

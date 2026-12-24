@@ -4,11 +4,11 @@
 
 # Riff, the Rust version
 
-**A desktop music player for YouTube Music, SoundCloud and your own files, rebuilt in Rust.**
+**A music player for YouTube Music, SoundCloud and your own files, rebuilt in Rust. For Linux, Windows, Android phones and Android TV.**
 
-[![Release](https://img.shields.io/github/v/release/arzenoxw8/riff-rust-port?style=flat-square&label=release&labelColor=0d0d10&color=fa6b1f)](https://github.com/arzenoxw8/riff-rust-port/releases/latest) ![Platforms](https://img.shields.io/badge/platforms-Linux%20·%20Windows-2ec4b6?style=flat-square&labelColor=0d0d10) [![License](https://img.shields.io/badge/license-AGPL--3.0-534dff?style=flat-square&labelColor=0d0d10)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/arzenoxw8/riff-rust-port?style=flat-square&label=release&labelColor=0d0d10&color=fa6b1f)](https://github.com/arzenoxw8/riff-rust-port/releases/latest) ![Platforms](https://img.shields.io/badge/platforms-Linux%20·%20Windows%20·%20Android%20(beta)-2ec4b6?style=flat-square&labelColor=0d0d10) [![License](https://img.shields.io/badge/license-AGPL--3.0-534dff?style=flat-square&labelColor=0d0d10)](LICENSE)
 
-[Download](#download) • [Benchmarks](#benchmarks) • [Features](#features) • [How it works](#how-it-works) • [Build](#build) • [About](#about)
+[Download](#download) • [Android](#android-beta) • [Benchmarks](#benchmarks) • [Features](#features) • [How it works](#how-it-works) • [Build](#build) • [About](#about)
 
 </div>
 
@@ -30,20 +30,33 @@ Get the latest version from [Releases](https://github.com/arzenoxw8/riff-rust-po
 |---|---|---|
 | Debian, Ubuntu and similar | `riff-player_x.y.z_amd64.deb` | `sudo apt install ./riff-player_x.y.z_amd64.deb` |
 | Windows 10 and 11 | `Riff_x.y.z_x64-setup.exe` | Run it |
+| Android phones (beta) | `Riff_x.y.z_android-64bit.apk` | [See below](#android-beta) |
+| Android TV and Google TV (beta) | `Riff_x.y.z_android-32bit.apk` | [See below](#android-beta) |
 
 On Linux the package and command are called `riff-player`, because Ubuntu and Debian already have an unrelated package named `riff`.
 
 On Windows, SmartScreen shows a warning because the installer has no Microsoft code-signing certificate.
 
+### Android (beta)
+
+The same file works on phones and on TVs or boxes with Android TV or Google TV, Android 8 or newer. It does not run on Samsung (Tizen), LG (webOS) or Roku TVs.
+
+- **Phones:** use the 64-bit file, which almost every recent phone needs. Open it on the phone and allow your browser to install apps.
+- **TVs:** use the 32-bit file, which most TVs accept. If yours says the app is not compatible, use the 64-bit one. The easiest way is **Downloader by AFTVnews** from the TV's Play Store: allow it to install unknown apps in the TV settings, then open the file's link with it.
+
+On a TV you control Riff with the remote: arrows to move, OK to choose, hold OK for more options, Back to go back. Weak TVs start in **light mode**, with fewer effects. You can change it in **Settings → Interface**.
+
+This is a beta. It has been used on one phone (Galaxy A55, Android 15) and opened on one TV (TCL, Android 14). Speed on TVs was not measured. It has no Discord status, and it does not install updates itself: it tells you about a new version, and you get it from [Releases](https://github.com/arzenoxw8/riff-rust-port/releases/latest).
+
 ### Signed updates
 
-Riff checks this repository for new releases and offers to install them. You can also check in **Settings → About**. Every release file has a `.sig` signature. Riff verifies it before installing and refuses a file that was changed, was signed with another key, or belongs to a different version.
+On Linux and Windows, Riff checks this repository for new releases and offers to install them. You can also check in **Settings → About**. Every release file has a `.sig` signature. Riff verifies it before installing and refuses a file that was changed, was signed with another key, or belongs to a different version.
 
 To check a download yourself with [minisign](https://jedisct1.github.io/minisign/):
 
 ```bash
-base64 -d riff-player_1.0.0_amd64.deb.sig > riff.minisig
-minisign -Vm riff-player_1.0.0_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
+base64 -d riff-player_1.1.0_amd64.deb.sig > riff.minisig
+minisign -Vm riff-player_1.1.0_amd64.deb -x riff.minisig -P RWTTmbGKmvZ6KrEp8TxJiJFmEnAl4X4rr+GK3CSyTjIj1xb3w6igRIhS
 ```
 
 ## Benchmarks
@@ -111,6 +124,7 @@ No account, no tracking, no telemetry.
 riff/
 ├── crates/riff-gpui/   # The app: interface, sound engine, window, tray, updater
 ├── crates/riff-core/   # Search, streaming, lyrics, imports, storage
+├── android/            # The Android app for phones and TVs, which shares the code above
 └── packaging/          # Linux and Windows packages
 ```
 
@@ -134,6 +148,8 @@ packaging/deb.sh target/release/riff-gpui dist
 ```
 
 The Windows installer is made from `packaging/riff.nsi` with NSIS.
+
+The Android app needs the Android SDK, NDK 28, Java 17, Gradle and a copy of [gpui-mobile](https://github.com/itsbalamurali/gpui-mobile) at the revision in `android/Cargo.toml`, with its path in `GPUI_MOBILE`. Then `android/build.sh` makes one file for 32-bit and one for 64-bit devices.
 
 ## About
 

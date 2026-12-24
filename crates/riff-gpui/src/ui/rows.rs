@@ -4,13 +4,15 @@ use crate::pictures::cover;
 use crate::store::now;
 use crate::theme::theme;
 use crate::track::{Song, clock, grouped};
-use crate::widgets::{Choice, choice, icon, icon_button};
+use crate::player::Sleep;
+use crate::widgets::{Aim, Choice, PHONE, choice, icon, icon_button, pressed};
 use gpui::{
     AnyElement, App, ClickEvent, Div, ElementId, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Pixels, Point,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 use serde_json::Value;
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 pub const ROW: f32 = 60.0;
 
@@ -38,7 +40,7 @@ pub fn artist_links(id: impl Into<ElementId>, song: &Song, cx: &App) -> AnyEleme
         .text_size(px(13.0))
         .line_height(px(18.0))
         .text_color(t.text.opacity(0.62))
-        .cursor_pointer()
+        .aim()
         .hover(|s| s.text_color(t.text))
         .child(song.artist.clone())
         .on_click(move |_, _, cx| {
@@ -74,6 +76,7 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
     let sounding = here && player.playing;
     let (menu_song, menu_origin) = (song.clone(), origin.clone());
     let (more_song, more_origin) = (song.clone(), origin.clone());
+    let (held_song, held_origin) = (song.clone(), origin.clone());
     let cell = |width: f32, text: String| div().flex_none().w(px(width)).text_size(px(13.0)).text_color(t.muted).text_right().child(text);
     let added = song.extra.get(if origin.history { "playedAt" } else { "addedAt" }).and_then(Value::as_f64);
     div()
@@ -85,7 +88,9 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
         .h(px(ROW - 2.0))
         .px(px(10.0))
         .rounded(px(12.0))
-        .cursor_pointer()
+        .aim()
+        .relative()
+        .child(pressed(move |at, cx| song_menu(&held_song, &held_origin, index, at, cx)))
         .when(here, |d| d.bg(t.text.opacity(0.09)))
         .hover(|s| s.bg(t.text.opacity(0.07)))
         .when(columns.number, |d| {
@@ -146,7 +151,7 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
         })
         .when(columns.date, |d| d.child(cell(80.0, added.map(ago).unwrap_or_default())))
         .child(cell(46.0, if song.duration > 0.0 { clock(song.duration) } else { String::new() }).text_size(px(13.0)))
-        .child(icon_button("more", "more-up").size(24.0, 15.0).click(move |event: &ClickEvent, _, cx| {
+        .child(icon_button("more", if PHONE { "more" } else { "more-up" }).size(if PHONE { 40.0 } else { 24.0 }, if PHONE { 18.0 } else { 15.0 }).click(move |event: &ClickEvent, _, cx| {
             song_menu(&more_song, &more_origin, index, event.position(), cx)
         }))
         .on_mouse_down(MouseButton::Right, move |event, _, cx| {
@@ -198,7 +203,10 @@ pub fn song_menu(song: &Song, origin: &Origin, index: usize, at: Point<Pixels>, 
         let (store, s) = (core.store.clone(), song.clone());
         choices.push(choice("trash", "Remove from history", move |_, cx| store.update(cx, |st, cx| st.forget_history(Some(&s), cx))));
     }
-    if !song.is_local() {
+    if actions::is_kept(song, cx) {
+        let s = song.clone();
+        choices.push(choice("trash", "Remove download", move |_, cx| actions::discard(&s, cx)));
+    } else if !song.is_local() {
         let s = song.clone();
         choices.push(choice("download", "Download", move |_, cx| actions::download(vec![s.clone()], "", cx)));
     } else if !song.url.is_empty() {
@@ -299,6 +307,28 @@ pub fn playlist_menu(songs: Vec<Song>, at: Point<Pixels>, cx: &mut App) {
             let added = st.update(cx, |st, cx| s.iter().filter(|t| st.add_to_playlist(&id, t, cx)).count());
             toast(if added > 0 { format!("Added to {name}") } else { format!("Already in {name}") }, cx);
         }));
+    }
+    open_menu(at, choices, cx);
+}
+
+pub fn sleep_menu(at: Point<Pixels>, cx: &mut App) {
+    let set = |sleep: fn() -> Option<Sleep>| move |_: &mut Window, cx: &mut App| core(cx).player.update(cx, |p, cx| p.sleep_in(sleep(), cx));
+    fn after(minutes: u64) -> Option<Sleep> {
+        Some(Sleep::At(Instant::now() + Duration::from_secs(minutes * 60)))
+    }
+    let mut choices = vec![
+        choice("clock", "15 minutes", set(|| after(15))),
+        choice("clock", "30 minutes", set(|| after(30))),
+        choice("clock", "45 minutes", set(|| after(45))),
+        choice("clock", "60 minutes", set(|| after(60))),
+        choice("clock", "90 minutes", set(|| after(90))),
+        choice("note", "When this song ends", set(|| Some(Sleep::SongEnd))),
+    ];
+    if let Some(Sleep::At(end)) = core(cx).player.read(cx).sleep {
+        choices.push(choice("plus", "Add 5 minutes", move |_, cx| core(cx).player.update(cx, |p, cx| p.sleep_in(Some(Sleep::At(end + Duration::from_secs(300))), cx))));
+    }
+    if let Some(label) = core(cx).player.read(cx).sleep_label() {
+        choices.push(choice("close", format!("Turn off ({label})"), set(|| None)));
     }
     open_menu(at, choices, cx);
 }

@@ -5,7 +5,7 @@ use crate::js::{self, Js};
 use crate::net::{Request, Response};
 use crate::{jre, logger};
 use serde_json::{json, Map, Value};
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::LazyLock;
 use url::Url;
 
@@ -23,6 +23,7 @@ pub const SONGS_PARAMS: &str = "EgWKAQIIAWoMEA4QChADEAQQCRAF";
 
 pub static ARTISTS: LazyLock<Cache<String>> = LazyLock::new(|| Cache::new(2000));
 static LENGTHS: LazyLock<Cache<u64>> = LazyLock::new(|| Cache::new(300));
+static REFUSED_AT: AtomicU64 = AtomicU64::new(0);
 static VISITOR: LazyLock<Memo<String>> = LazyLock::new(|| Memo::new(1));
 static VIBE_SEARCH: LazyLock<Cache<Vec<Value>>> = LazyLock::new(|| Cache::new(35));
 
@@ -74,14 +75,21 @@ pub async fn playable(url: &str, ua: Option<&str>) -> bool {
         return false;
     }
     let ua = ua.unwrap_or(if google { video_ua(&parsed) } else { UA_WEB });
-    Request::get(url)
+    let sent = Request::get(url)
         .ua(ua)
-        .headers(&[("Range", "bytes=0-1023"), ("Accept", "*/*"), ("Accept-Language", "en-US,en;q=0.9")])
+        .headers(&[("Range", "bytes=0-"), ("Accept", "*/*"), ("Accept-Language", "en-US,en;q=0.9")])
         .ipv6(ipv6_bound(url))
         .timeout(5000)
         .send()
-        .await
-        .is_ok_and(|r| matches!(r.status(), 200 | 206))
+        .await;
+    if google && sent.as_ref().is_ok_and(|r| r.status() == 403) {
+        REFUSED_AT.store(js::now_ms() as u64, Ordering::Relaxed);
+    }
+    sent.is_ok_and(|r| matches!(r.status(), 200 | 206))
+}
+
+pub fn refusing() -> bool {
+    (js::now_ms() as u64).saturating_sub(REFUSED_AT.load(Ordering::Relaxed)) < 60_000
 }
 
 pub async fn visitor_data(force: bool) -> String {

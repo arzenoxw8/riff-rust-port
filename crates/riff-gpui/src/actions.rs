@@ -40,6 +40,17 @@ pub fn start(cx: &mut App) {
     cx.subscribe(&player, |player, _: &crate::player::Said, cx| tell_devices(&player, cx)).detach();
 }
 
+#[cfg(phone)]
+pub use crate::saved::{discard, is_kept};
+
+#[cfg(not(phone))]
+pub fn is_kept(_: &Song, _: &App) -> bool {
+    false
+}
+
+#[cfg(not(phone))]
+pub fn discard(_: &Song, _: &mut App) {}
+
 pub fn downloads(cx: &App) -> Entity<Downloads> {
     cx.global::<Held>().0.clone()
 }
@@ -79,7 +90,12 @@ impl Downloads {
             own => own,
         };
         let target = download_target(&job.song, format, &job.folder, start, end);
+        #[cfg(phone)]
+        let _ = target;
         cx.spawn(async move |this, cx| {
+            #[cfg(phone)]
+            let reply = crate::saved::fetch(job.song, cx).await;
+            #[cfg(not(phone))]
             let reply = net::long(target).await;
             let _ = this.update(cx, |this, cx| {
                 if reply["success"] == true {
@@ -116,7 +132,7 @@ fn download_target(song: &Track, format: &str, folder: &str, start: f64, end: Op
 pub fn download(songs: Vec<Song>, folder: &str, cx: &mut App) {
     let songs: Vec<Song> = songs.into_iter().filter(|s| !s.is_local()).collect();
     if songs.is_empty() {
-        return toast("These songs are already on this computer", cx);
+        return toast(format!("These songs are already on {}", crate::widgets::here()), cx);
     }
     downloads(cx).update(cx, |d, cx| {
         d.total += songs.len();
@@ -294,6 +310,8 @@ fn take_over(state: &Value, cx: &mut App) {
 }
 
 pub fn share(on: bool, cx: &mut App) {
+    #[cfg(phone)]
+    crate::system::hear(on);
     if !on {
         let _guard = net::runtime().enter();
         return lan::stop();

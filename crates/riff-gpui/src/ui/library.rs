@@ -4,7 +4,7 @@ use crate::actions;
 use crate::store::Playlist;
 use crate::motion::{hover, rise};
 use crate::theme::theme;
-use crate::widgets::{Look, button, choice, heading, icon, icon_button, note};
+use crate::widgets::{Aim, PHONE, Look, button, choice, heading, icon, icon_button, note};
 use gpui::{
     AnyElement, App, ClickEvent, Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px,
@@ -69,7 +69,7 @@ impl Library {
                     .gap(px(10.0))
                     .px(px(14.0))
                     .py(px(10.0))
-                    .cursor_pointer()
+                    .aim()
                     .child(icon(if closed { "right" } else { "down" }, 16.0).text_color(t.muted))
                     .child(icon("folder", 18.0).text_color(t.accent))
                     .child(div().flex_1().min_w_0().truncate().font_weight(gpui::FontWeight::SEMIBOLD).child(name))
@@ -110,16 +110,30 @@ fn tile(symbol: &'static str, name: &'static str, detail: SharedString, page: Pa
             .flex()
             .flex_col()
             .justify_end()
-            .h(px(128.0))
+            .h(px(if PHONE { 104.0 } else { 128.0 }))
             .p(px(18.0))
             .rounded(px(18.0))
             .overflow_hidden()
             .bg(t.card.blend(color.opacity(0.2 + 0.12 * part)))
-            .child(div().absolute().right(px(18.0)).top(px(20.0 - 5.0 * part)).child(icon(symbol, 72.0 + 6.0 * part).text_color(color.opacity(0.32 + 0.25 * part))))
-            .child(heading(name).text_size(px(19.0)))
+            .child(div().absolute().right(px(16.0)).top(px(if PHONE { 14.0 } else { 20.0 } - 5.0 * part)).child(icon(symbol, if PHONE { 44.0 } else { 72.0 } + 6.0 * part).text_color(color.opacity(0.32 + 0.25 * part))))
+            .child(heading(name).text_size(px(if PHONE { 16.0 } else { 19.0 })))
             .child(div().text_size(px(13.0)).text_color(t.text.opacity(0.7)).child(detail))
     });
-    div().id(name).flex_1().min_w(px(170.0)).cursor_pointer().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
+    div().id(name).flex_1().min_w(px(if PHONE { 150.0 } else { 170.0 })).aim().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
+}
+
+pub fn badge(symbol: &'static str, size: f32, cx: &App) -> AnyElement {
+    let t = theme(cx);
+    div()
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded(px((size * 0.21).min(18.0)))
+        .bg(t.raised.blend(t.accent.opacity(0.24)))
+        .child(icon(symbol, size * 0.44).text_color(t.text))
+        .into_any_element()
 }
 
 pub fn count(number: usize) -> SharedString {
@@ -161,6 +175,11 @@ impl Render for Library {
         if !self.albums {
             let files: usize = ["devsize_local_tracks", "devsize_local_files"].iter().map(|key| store.parsed(key).as_array().map_or(0, Vec::len)).sum();
             tiles.push(tile("heart-fill", "Liked songs", count(store.favorites.len()), Page::Favorites));
+            #[cfg(phone)]
+            {
+                tiles.push(tile("download", "Downloads", count(crate::saved::list(store).len()), Page::Saved));
+                tiles.push(tile("history", "History", count(store.history.len()), Page::History));
+            }
             tiles.push(tile("folder-fill", "My files", format!("{files} files").into(), Page::Local));
             if !store.albums.is_empty() {
                 tiles.push(tile("disc", "Albums", format!("{} saved", store.albums.len()).into(), Page::Albums));
@@ -171,19 +190,19 @@ impl Render for Library {
                 .flex()
                 .flex_col()
                 .gap(px(22.0))
-                .px(px(28.0))
-                .py(px(22.0))
-                .child(
+                .px(px(if PHONE { 18.0 } else { 28.0 }))
+                .py(px(if PHONE { 10.0 } else { 22.0 }))
+                .when(!(PHONE && self.albums), |d| d.child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(heading(if self.albums { "Albums" } else { "Your Library" }).flex_1().text_size(px(32.0)))
+                        .when(!PHONE, |d| d.child(heading(if self.albums { "Albums" } else { "Your Library" }).flex_1().text_size(px(32.0))))
                         .when(!self.albums, |d| {
                             d.child(button("link", "From a link").icon("link").click(|_, _, cx| actions::import_link(cx)))
                                 .child(button("new", "Create playlist").icon("add").look(Look::Accent).click(|_, _, cx| new_playlist(cx)))
                         }),
-                )
+                ))
                 .children(folders)
                 .when(!tiles.is_empty(), |d| d.child(rise("tiles", 0, div().flex().flex_wrap().gap(px(14.0)).children(tiles))))
                 .when(!cards.is_empty() && !self.albums, |d| d.child(heading("Playlists").text_size(px(20.0))))

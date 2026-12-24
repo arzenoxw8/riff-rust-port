@@ -71,7 +71,7 @@ fn newer(candidate: &str, current: &str) -> bool {
 }
 
 fn read(reply: &Value) -> Option<Release> {
-    let target = if cfg!(windows) { "windows-x86_64" } else { "linux-x86_64" };
+    let target = if cfg!(phone) { "android-aarch64" } else if cfg!(windows) { "windows-x86_64" } else { "linux-x86_64" };
     let text = |v: &Value| v.as_str().filter(|t| !t.is_empty()).map(String::from);
     let package = &reply["platforms"][target];
     let url = text(&package["url"]).filter(|u| u.starts_with(RELEASES))?;
@@ -139,6 +139,9 @@ fn install(package: &[u8]) -> Result<(), String> {
 }
 
 pub fn can_install() -> bool {
+    if cfg!(phone) {
+        return false;
+    }
     !cfg!(target_os = "linux") || ["/usr/bin/pkexec", "/usr/bin/apt-get"].iter().all(|tool| std::path::Path::new(tool).exists())
 }
 

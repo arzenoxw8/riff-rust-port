@@ -6,7 +6,7 @@ use crate::motion::hover;
 use crate::pictures::{Paint, backdrop, cover};
 use crate::theme::theme;
 use crate::track::{Song, Track};
-use crate::widgets::{Look, button, chip, icon, icon_button, note, pill, spinner, tip};
+use crate::widgets::{Aim, Look, PHONE, button, chip, icon, icon_button, note, pill, spinner, tip};
 use gpui::{
     AnyElement, AppContext, Context, Entity, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, SharedString,
     StatefulInteractiveElement, Styled, Subscription, Task, Window, div, prelude::FluentBuilder, px,
@@ -48,7 +48,7 @@ pub struct Search {
 impl Search {
     pub fn new(cx: &mut Context<Self>) -> Self {
         let core = core(cx);
-        let input = cx.new(|cx| TextInput::new("Search songs, artists, albums or paste a link", cx));
+        let input = cx.new(|cx| TextInput::new(if PHONE { "Search, or paste a link" } else { "Search songs, artists, albums or paste a link" }, cx));
         let platform = match core.store.read(cx).text("riff_platform") {
             "" => "ytmusic".to_string(),
             own => own.to_string(),
@@ -206,7 +206,7 @@ impl Search {
             .h(px(58.0))
             .px(px(10.0))
             .rounded(px(12.0))
-            .cursor_pointer()
+            .aim()
             .hover(|s| s.bg(t.hover))
             .child(cover(picture, 42.0).round(if round { 21.0 } else { 9.0 }))
             .child(
@@ -244,7 +244,7 @@ impl Render for Search {
                         .h(px(38.0))
                         .px(px(10.0))
                         .rounded(px(9.0))
-                        .cursor_pointer()
+                        .aim()
                         .hover(|s| s.bg(t.hover))
                         .child(icon("history", 15.0).text_color(t.muted))
                         .child(div().truncate().child(text))
@@ -298,7 +298,7 @@ impl Render for Search {
                             .px(px(14.0))
                             .rounded(px(18.0))
                             .overflow_hidden()
-                            .cursor_pointer()
+                            .aim()
                             .bg(t.text.opacity(0.05))
                             .child(div().absolute().inset_0().opacity(0.4 + 0.25 * part).child(backdrop(song.cover(), 640.0, 116.0, 18.0, Paint::Haze)))
                             .child(div().relative().child(cover(song.cover(), 88.0).round(13.0)))
@@ -353,6 +353,40 @@ impl Render for Search {
             this.input.update(cx, |i, cx| i.set("", cx));
             this.search(0, cx);
         });
+        if PHONE {
+            let field = div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(12.0))
+                .mx(px(16.0))
+                .h(px(52.0))
+                .pl(px(18.0))
+                .pr(px(10.0))
+                .rounded_full()
+                .bg(t.text.opacity(0.08))
+                .text_size(px(16.0))
+                .child(icon("search", 19.0).text_color(t.muted))
+                .child(div().flex_1().min_w_0().child(self.input.clone()))
+                .when(self.loading, |d| d.child(spinner(16.0, t.muted)))
+                .when(searching, |d| d.child(icon_button("wipe", "close").size(36.0, 13.0).click(clear)));
+            let kinds = div().id("kinds").flex().flex_none().gap(px(5.0)).px(px(16.0)).py(px(10.0)).overflow_x_scroll().children(KINDS.map(|(name, kind)| {
+                                pill(name, name, self.kind == kind, cx).on_click(cx.listener(move |this, _, _, cx| {
+                                    this.kind = kind;
+                                    cx.notify();
+                                }))
+                            }));
+            let sources = div().flex().flex_none().items_center().gap(px(6.0)).px(px(16.0)).pb(px(6.0)).children(PLATFORMS.map(|(id, name)| chip(id, name, self.platform == id, cx).on_click(cx.listener(move |this, _, _, cx| this.use_platform(id, cx)))));
+            return div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(field)
+                .child(kinds)
+                .child(sources)
+                .child(div().id("results").flex_1().min_h_0().overflow_y_scroll().px(px(8.0)).pb(px(12.0)).children(body))
+                .into_any_element();
+        }
         div()
             .occlude()
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -420,7 +454,7 @@ impl Render for Search {
                                     .w(px(29.0))
                                     .h(px(25.0))
                                     .rounded(px(7.0))
-                                    .cursor_pointer()
+                                    .aim()
                                     .bg(if on { t.text } else { t.raised })
                                     .child(icon(symbol, 15.0).text_color(if on { t.window } else { t.text }))
                                     .tooltip(tip(name))
@@ -429,5 +463,6 @@ impl Render for Search {
                     )
                     .child(div().id("results").overflow_y_scroll().max_h(tall).px(px(8.0)).pb(px(12.0)).children(body)),
             )
+            .into_any_element()
     }
 }

@@ -1,6 +1,6 @@
 use crate::plugins;
 use crate::theme::{Theme, theme};
-use crate::widgets::{Look, button, icon, icon_button, tip};
+use crate::widgets::{Aim, Look, button, icon, icon_button, tip};
 use gpui::{
     AnyElement, App, Div, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, SharedString, StatefulInteractiveElement, Styled, div,
     linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative,
@@ -52,7 +52,7 @@ pub fn chips(cx: &App) -> Vec<AnyElement> {
             .border_1()
             .border_color(if open { t.accent.opacity(0.45) } else { t.text.opacity(0.1) })
             .bg(if open { t.accent.opacity(0.2) } else { t.text.opacity(0.06) })
-            .cursor_pointer()
+            .aim()
             .hover(|s| s.bg(t.accent.opacity(0.16)))
             .child(icon(symbol(panel), 16.0).text_color(t.accent))
             .when(!label.is_empty(), |d| d.child(div().text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).whitespace_nowrap().child(label)))
@@ -90,6 +90,7 @@ pub fn window(cx: &App) -> Option<Div> {
             .flex()
             .flex_col()
             .w(px(426.0))
+            .max_w_full()
             .max_h_full()
             .rounded(px(16.0))
             .overflow_hidden()
@@ -162,7 +163,7 @@ fn draw(file: &str, node: &Value, at: usize, depth: usize, t: Theme) -> AnyEleme
                         .justify_center()
                         .h(px(30.0))
                         .rounded(px(9.0))
-                        .cursor_pointer()
+                        .aim()
                         .text_size(px(12.5))
                         .font_weight(FontWeight::SEMIBOLD)
                         .map(|d| if i == active { d.bg(t.active).text_color(t.text) } else { d.text_color(t.muted).hover(|s| s.bg(t.hover)) })
@@ -199,7 +200,7 @@ fn draw(file: &str, node: &Value, at: usize, depth: usize, t: Theme) -> AnyEleme
                     .px(px(8.0))
                     .py(px(7.0))
                     .rounded(px(9.0))
-                    .when(!id.is_empty(), |d| d.cursor_pointer().hover(|s| s.bg(t.hover)).on_click(click(file, id, i)))
+                    .when(!id.is_empty(), |d| d.aim().hover(|s| s.bg(t.hover)).on_click(click(file, id, i)))
                     .child(div().flex_none().w(px(18.0)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).text_color(if i == 0 { t.accent } else { t.muted }).child(format!("{:02}", i + 1)))
                     .child(
                         div()

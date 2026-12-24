@@ -1,25 +1,29 @@
 use crate::net;
 use crate::theme::theme;
+use crate::widgets::{PHONE, light};
 use bytes::Bytes;
-use gpui::{App, EntityId, Global, IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, RenderOnce, SharedString, Styled, StyledImage, Window, div, img, prelude::FluentBuilder, px, svg};
+use gpui::{App, EntityId, Global, IntoElement, ObjectFit, ParentElement, Pixels, RenderImage, RenderOnce, SharedString, Styled, Window, div, prelude::FluentBuilder, px, svg};
 use image::{DynamicImage, RgbaImage, imageops::FilterType};
 use riff_core::server::direct;
 use smallvec::SmallVec;
 use std::collections::HashMap;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 pub const LOGO: &str = "app:logo";
-const KEEP_BYTES: usize = 14 * 1024 * 1024;
+const KEEP_BYTES: usize = if PHONE { 20 } else { 14 } * 1024 * 1024;
+const KEEP_LIGHT: usize = 10 * 1024 * 1024;
 
 enum State {
     Loading(Vec<EntityId>),
     Ready(Arc<RenderImage>, usize),
-    Missing,
+    Missing(Instant),
 }
 
 struct Entry {
     state: State,
     used: u64,
+    tries: u32,
 }
 
 #[derive(Default)]
@@ -28,6 +32,7 @@ pub struct Pictures {
     clock: u64,
     bytes: usize,
     tidy: Option<gpui::Task<()>>,
+    sweep: Option<gpui::Task<()>>,
 }
 
 impl Global for Pictures {}
@@ -175,46 +180,65 @@ async fn fetch(url: SharedString, width: u32, height: u32, paint: Paint) -> Opti
     tokio::task::spawn_blocking(move || prepare(&bytes, width, height, paint)).await.ok()?
 }
 
+const TRIES: u32 = 5;
+
+fn pause(tries: u32) -> Duration {
+    Duration::from_secs(4 * 3u64.pow(tries.saturating_sub(1).min(4)))
+}
+
 fn picture(url: &SharedString, width: u32, height: u32, paint: Paint, owner: EntityId, cx: &mut App) -> Option<Arc<RenderImage>> {
     let key = (url.clone(), width << 16 | height, paint);
     let store = cx.default_global::<Pictures>();
     store.clock += 1;
     let clock = store.clock;
+    let mut tries = 0;
     if let Some(entry) = store.entries.get_mut(&key) {
         entry.used = clock;
-        return match &mut entry.state {
-            State::Ready(image, _) => Some(image.clone()),
+        match &mut entry.state {
+            State::Ready(image, _) => return Some(image.clone()),
             State::Loading(waiting) => {
                 if !waiting.contains(&owner) {
                     waiting.push(owner);
                 }
-                None
+                return None;
             }
-            State::Missing => None,
-        };
+            State::Missing(since) if entry.tries >= TRIES || since.elapsed() < pause(entry.tries) => return None,
+            State::Missing(_) => tries = entry.tries,
+        }
     }
-    store.entries.insert(key.clone(), Entry { state: State::Loading(vec![owner]), used: clock });
+    store.entries.insert(key.clone(), Entry { state: State::Loading(vec![owner]), used: clock, tries });
     cx.spawn(async move |cx| {
         let image = net::run(fetch(key.0.clone(), width, height, paint)).await.flatten();
-        cx.update(|cx| {
+        let again = cx.update(|cx| {
             let store = cx.default_global::<Pictures>();
-            let Some(entry) = store.entries.get_mut(&key) else { return };
+            let entry = store.entries.get_mut(&key)?;
             let next = match image {
                 Some(image) => {
                     let size = image.as_bytes(0).map_or(0, <[u8]>::len);
                     store.bytes += size;
                     State::Ready(Arc::new(image), size)
                 }
-                None => State::Missing,
+                None => {
+                    entry.tries += 1;
+                    State::Missing(Instant::now())
+                }
             };
-            let State::Loading(waiting) = std::mem::replace(&mut entry.state, next) else { return };
+            let State::Loading(waiting) = std::mem::replace(&mut entry.state, next) else { return None };
+            if matches!(entry.state, State::Missing(_)) {
+                return (entry.tries < TRIES).then(|| (waiting, pause(entry.tries)));
+            }
             for view in waiting {
                 cx.notify(view);
             }
-            trim(KEEP_BYTES, cx);
+            trim(if light() { KEEP_LIGHT } else { KEEP_BYTES }, cx);
             let tidy = crate::desktop::tidy(cx);
             cx.default_global::<Pictures>().tidy = Some(tidy);
+            None
         });
+        if let Some((waiting, wait)) = again {
+            cx.background_executor().timer(wait + Duration::from_millis(50)).await;
+            cx.update(|cx| waiting.into_iter().for_each(|view| cx.notify(view)));
+        }
     })
     .detach();
     None
@@ -222,13 +246,30 @@ fn picture(url: &SharedString, width: u32, height: u32, paint: Paint, owner: Ent
 
 pub fn trim(limit: usize, cx: &mut App) {
     let store = cx.default_global::<Pictures>();
-    if store.bytes <= limit {
+    if store.bytes <= limit || store.sweep.is_some() {
+        return;
+    }
+    let mark = store.clock;
+    cx.refresh_windows();
+    let sweep = cx.spawn(async move |cx| {
+        cx.background_executor().timer(Duration::from_millis(250)).await;
+        cx.update(|cx| {
+            cx.default_global::<Pictures>().sweep = None;
+            drop_unseen(limit, mark, cx);
+        });
+    });
+    cx.default_global::<Pictures>().sweep = Some(sweep);
+}
+
+fn drop_unseen(limit: usize, mark: u64, cx: &mut App) {
+    let store = cx.default_global::<Pictures>();
+    if store.clock == mark {
         return;
     }
     let mut order: Vec<_> = store
         .entries
         .iter()
-        .filter(|(_, e)| matches!(e.state, State::Ready(..)) && store.clock - e.used > 60)
+        .filter(|(_, e)| matches!(e.state, State::Ready(..)) && e.used <= mark)
         .map(|(key, e)| (e.used, key.clone()))
         .collect();
     order.sort_unstable_by_key(|(used, _)| *used);
@@ -242,9 +283,13 @@ pub fn trim(limit: usize, cx: &mut App) {
             dropped.push(image);
         }
     }
+    if dropped.is_empty() {
+        return;
+    }
     for image in dropped {
         cx.drop_image(image, None);
     }
+    cx.refresh_windows();
 }
 
 pub fn clear(cx: &mut App) {
@@ -261,6 +306,7 @@ pub fn clear(cx: &mut App) {
     for image in dropped {
         cx.drop_image(image, None);
     }
+    cx.refresh_windows();
 }
 
 pub fn held(cx: &mut App) -> usize {
@@ -367,16 +413,32 @@ impl Cover {
 
 impl RenderOnce for Cover {
     fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
-        let scale = window.scale_factor();
+        let scale = if PHONE && self.width < px(300.0) { window.scale_factor().min(if light() { 1.5 } else { 2.0 }) } else { window.scale_factor() };
         let pixels = |p: Pixels| ((f32::from(p) * scale).round() as u32).clamp(1, 4096);
         let owner = window.current_view();
-        let ready = (!self.url.is_empty()).then(|| {
-            let (width, height, paint) = if self.soft { (0, 0, Paint::Haze) } else { (pixels(self.detail.map_or(self.width, px)), pixels(self.detail.map_or(self.height, px)), Paint::Sharp) };
-            picture(&self.url, width, height, paint, owner, cx)
-        }).flatten();
+        let (width, height, paint) = if self.soft { (0, 0, Paint::Haze) } else { (pixels(self.detail.map_or(self.width, px)), pixels(self.detail.map_or(self.height, px)), Paint::Sharp) };
+        let ready = matches!(cx.default_global::<Pictures>().entries.get(&(self.url.clone(), width << 16 | height, paint)), Some(Entry { state: State::Ready(..), .. }));
         let t = theme(cx);
         let mark = f32::from(self.width.min(self.height)) * 0.4;
+        let seen = (!self.url.is_empty()).then(|| {
+            let (url, radius) = (self.url.clone(), self.radius);
+            gpui::canvas(
+                move |area, window, cx| {
+                    let view = window.content_mask().bounds.dilate(px(300.0));
+                    view.intersects(&area).then(|| picture(&url, width, height, paint, owner, cx)).flatten()
+                },
+                move |area, image, window, _| {
+                    if let Some(image) = image {
+                        let shown = ObjectFit::Cover.get_bounds(area, image.size(0));
+                        let _ = window.paint_image(area, shown, gpui::Corners::all(radius), image, 0, false);
+                    }
+                },
+            )
+            .absolute()
+            .inset_0()
+        });
         div()
+            .relative()
             .flex_none()
             .flex()
             .items_center()
@@ -387,11 +449,8 @@ impl RenderOnce for Cover {
             .when(self.soft, |d| d.ml(self.width * -0.025).mt(self.height * -0.025))
             .overflow_hidden()
             .when(!self.bare, |d| d.bg(t.raised))
-            .map(|d| match ready {
-                Some(image) => d.child(img(image).w(self.width).h(self.height).rounded(self.radius).object_fit(ObjectFit::Cover)),
-                None if self.bare => d,
-                None => d.child(svg().path(format!("icons/{}.svg", self.symbol)).size(px(mark)).text_color(t.faint)),
-            })
+            .when(!self.bare && !ready, |d| d.child(svg().path(format!("icons/{}.svg", self.symbol)).size(px(mark)).text_color(t.faint)))
+            .children(seen)
     }
 }
 
@@ -403,6 +462,11 @@ mod tests {
         let mut out = std::io::Cursor::new(Vec::new());
         RgbaImage::from_pixel(200, 100, image::Rgba([200, 40, 10, 255])).write_to(&mut out, image::ImageFormat::Png).unwrap();
         out.into_inner()
+    }
+
+    #[test]
+    fn a_missing_picture_is_asked_for_again() {
+        assert_eq!((1..=5).map(|n| pause(n).as_secs()).collect::<Vec<_>>(), [4, 12, 36, 108, 324]);
     }
 
     #[test]

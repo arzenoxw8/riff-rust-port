@@ -4,7 +4,7 @@ use super::{Core, core, play};
 use crate::pictures::cover;
 use crate::theme::theme;
 use crate::track::Song;
-use crate::widgets::{heading, icon, icon_button, switch};
+use crate::widgets::{Aim, PHONE, heading, icon, icon_button, pressed, switch};
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, uniform_list,
@@ -58,7 +58,7 @@ impl Drawer {
                 .h(px(34.0))
                 .px(px(9.0))
                 .rounded(px(8.0))
-                .cursor_pointer()
+                .aim()
                 .text_size(px(15.5))
                 .font_weight(if on { FontWeight::SEMIBOLD } else { FontWeight::NORMAL })
                 .when(on, |d| d.bg(t.active).child(div().absolute().bottom_0().left(px(18.0)).right(px(18.0)).h(px(3.0)).rounded_full().bg(t.text)))
@@ -148,9 +148,12 @@ impl Drawer {
 
 pub fn small_row(at: usize, song: &Song, queue: bool, here: bool, cx: &App) -> gpui::Stateful<gpui::Div> {
     let t = theme(cx);
-    let (menu, song) = (song.clone(), song.clone());
+    let (menu, held, more) = (song.clone(), song.clone(), song.clone());
+    let origin = move || Origin { queue, history: !queue, ..Default::default() };
     div()
         .id(at)
+        .relative()
+        .child(pressed(move |spot, cx| song_menu(&held, &origin(), at, spot, cx)))
         .flex()
         .items_center()
         .gap(px(10.0))
@@ -158,7 +161,7 @@ pub fn small_row(at: usize, song: &Song, queue: bool, here: bool, cx: &App) -> g
         .h(px(56.0))
         .px(px(8.0))
         .rounded(px(12.0))
-        .cursor_pointer()
+        .aim()
         .when(here, |d| d.bg(t.text.opacity(0.09)))
         .hover(|s| s.bg(t.text.opacity(0.07)))
         .child(cover(song.cover(), 42.0).round(9.0))
@@ -169,7 +172,13 @@ pub fn small_row(at: usize, song: &Song, queue: bool, here: bool, cx: &App) -> g
                 .child(div().truncate().line_height(px(21.0)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).when(here, |d| d.text_color(t.accent)).child(song.title.clone()))
                 .child(div().truncate().line_height(px(18.0)).text_size(px(12.5)).text_color(t.muted).child(song.artist.clone())),
         )
-        .on_mouse_down(MouseButton::Right, move |event, _, cx| song_menu(&menu, &Origin { queue, history: !queue, ..Default::default() }, at, event.position, cx))
+        .when(PHONE, |d| {
+            d.child(icon_button(("small-more", at), "more").size(40.0, 18.0).click(move |event, _, cx| {
+                cx.stop_propagation();
+                song_menu(&more, &origin(), at, event.position(), cx)
+            }))
+        })
+        .on_mouse_down(MouseButton::Right, move |event, _, cx| song_menu(&menu, &origin(), at, event.position, cx))
 }
 
 impl Render for Drawer {
@@ -242,7 +251,7 @@ impl Render for Drawer {
             .child(body)
             .when(kind == Kind::Presets, |d| {
                 let press = |id: &'static str, symbol: &'static str, name: &'static str| {
-                    div().id(id).flex().flex_1().items_center().justify_center().gap(px(8.0)).h(px(44.0)).rounded_full().cursor_pointer().bg(t.text.opacity(0.08)).hover(|s| s.bg(t.text.opacity(0.14))).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(icon(symbol, 16.0).text_color(t.text)).child(name)
+                    div().id(id).flex().flex_1().items_center().justify_center().gap(px(8.0)).h(px(44.0)).rounded_full().aim().bg(t.text.opacity(0.08)).hover(|s| s.bg(t.text.opacity(0.14))).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(icon(symbol, 16.0).text_color(t.text)).child(name)
                 };
                 d.child(
                     div()

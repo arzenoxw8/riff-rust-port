@@ -8,7 +8,7 @@ use crate::pictures::{self, Paint, backdrop, logo};
 use crate::player::{read_sound, write_sound};
 use crate::theme::{Theme, parse_color, theme};
 use crate::updater::{self, State};
-use crate::widgets::{Look, Slide, Slider, button, chip, choice, heading, icon, icon_button, spinner, switch, tip};
+use crate::widgets::{Aim, here, here_first, Look, PHONE, Slide, Slider, button, chip, choice, heading, icon, icon_button, spinner, switch, tip, tv};
 use crate::{actions, files, net};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
@@ -42,14 +42,14 @@ type Section = (Tab, &'static str, &'static str, &'static str, u32);
 const SECTIONS: [Section; 13] = [
     (Tab::Account, "Account", "You, your devices and your backup", "user", 0xf0527a),
     (Tab::Theme, "Theme", "Colors for the whole app", "nav-theme", 0xa56bff),
-    (Tab::Banners, "Banners", "Pictures behind your playlists and the window", "nav-banners", 0xff8a3d),
-    (Tab::Interface, "Interface", "The window, the mini player and shortcuts", "nav-interface", 0x4c8dff),
+    (Tab::Banners, "Banners", if PHONE { "Pictures behind your playlists" } else { "Pictures behind your playlists and the window" }, "nav-banners", 0xff8a3d),
+    (Tab::Interface, "Interface", if PHONE { "How the player looks" } else { "The window, the mini player and shortcuts" }, "nav-interface", 0x4c8dff),
     (Tab::Audio, "Sound", "Equalizer, speed and effects", "audio", 0x2fb98a),
     (Tab::Tracks, "Tracks", "How songs play, and their lyrics", "nav-tracks", 0xe2b33c),
     (Tab::Links, "Integrations", "Other services Riff can work with", "nav-links", 0x5b6cff),
     (Tab::Plugins, "Plugins", "Add new things to Riff", "nav-plugins", 0xe05fc0),
     (Tab::Converter, "Plugin Converter", "Turns plugins from the old Riff into .rrpl files", "nav-convert", 0x35b5c9),
-    (Tab::Storage, "Storage", "What Riff keeps on this computer", "nav-storage", 0x3f9fe0),
+    (Tab::Storage, "Storage", if PHONE { "What Riff keeps here" } else { "What Riff keeps on this computer" }, "nav-storage", 0x3f9fe0),
     (Tab::Memory, "Memory", "Live, updated every second", "nav-memory", 0x7bb342),
     (Tab::Advanced, "Advanced", "Quality, accounts and network", "nav-advanced", 0x8790a5),
     (Tab::About, "About", "The project and its people", "nav-about", 0xfa6b1f),
@@ -110,6 +110,23 @@ const PLACES: [(&str, Tab); 46] = [
     ("Wi-Fi sync", Tab::Account),
     ("Riff account file (.rfacc)", Tab::Account),
     ("Equalizer, speed, reverb, sleep timer", Tab::Audio),
+];
+
+const DESKTOP_ONLY: [&str; 14] = [
+    "Mini player when minimized",
+    "Keyboard shortcuts",
+    "Audio output device",
+    "Show lyrics only in fullscreen mode",
+    "Show table columns",
+    "Discord",
+    "Download format",
+    "Download folder",
+    "Music folder",
+    "Create app menu shortcut",
+    "YouTube account",
+    "Minimize to tray on close",
+    "Allow multiple instances",
+    "Open plugins folder",
 ];
 
 const ACCENTS: [u32; 10] = [0xa199e8, 0xff7a45, 0xf25f7a, 0xf29ac2, 0xf2c14e, 0x8fd16a, 0x4fd1b5, 0x5cb8f2, 0x6c8cff, 0xc3c3cc];
@@ -450,7 +467,7 @@ fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, c
         .h(px(28.0))
         .px(px(13.0))
         .rounded_full()
-        .cursor_pointer()
+        .aim()
         .text_size(px(12.5))
         .font_weight(FontWeight::SEMIBOLD)
         .map(|d| if on { d.bg(t.accent).text_color(t.on_accent) } else { d.text_color(t.muted).hover(|s| s.text_color(t.text)) })
@@ -471,12 +488,13 @@ pub fn row(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &A
         .min_h(px(58.0))
         .px(px(14.0))
         .py(px(10.0))
+        .when(PHONE, |d| d.flex_wrap().gap_y(px(8.0)))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w_0()
+                .map(|d| if PHONE { d.min_w(px(176.0)) } else { d.min_w_0() })
                 .gap(px(1.0))
                 .child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child(title.into()))
                 .when(!hint.is_empty(), |d| d.child(div().text_size(px(13.0)).text_color(t.muted).child(hint))),
@@ -578,7 +596,7 @@ pub fn preset_cards(core: &Core, cx: &App) -> Vec<AnyElement> {
                     .h(px(60.0))
                     .px(px(9.0))
                     .rounded(px(16.0))
-                    .cursor_pointer()
+                    .aim()
                     .bg(t.card.blend(t.text.opacity(0.035 + 0.045 * part)).blend(color.opacity(0.26 * lit)))
                     .child(div().flex().flex_none().items_center().justify_center().size(px(42.0)).rounded(px(13.0)).bg(t.card.blend(color.opacity(0.35 + 0.4 * lit.max(part * 0.5)))).child(icon(symbol, 20.0).text_color(if t.dark { gpui::white() } else { t.text })))
                     .child(
@@ -884,13 +902,13 @@ impl SettingsPage {
             group("Banners")
                 .child(self.flag("riff_adv_banners", true, "Playlist & Now Playing banners", "The cover as a banner on top of playlists and albums", redraw, cx))
                 .when(banners, |d| {
-                    d.child(self.flag("riff_adv_track_banners", false, "Now Playing cover banner", "The same behind the panel on the right", redraw, cx))
+                    d.child(self.flag("riff_adv_track_banners", false, "Now Playing cover banner", if PHONE { "The same behind the song details" } else { "The same behind the panel on the right" }, redraw, cx))
                         .child(row("Custom banner picture", "Used instead of the cover everywhere", cx).child(choose_media))
                         .child(row("Banner fit", "", cx).child(self.options("riff_banner_fit", "zoom", FITS, |_, cx| cx.refresh_windows(), cx)))
                         .children([Dial::BannerBlur, Dial::BannerOpacity, Dial::BannerFade].into_iter().filter_map(|d| self.dial(d, cx)))
                 }),
             group("Background")
-                .child(self.flag("riff_adv_cover_bg", true, "Blurred cover background", "Colors the window with the cover of the song that is playing", redraw, cx))
+                .child(self.flag("riff_adv_cover_bg", true, "Blurred cover background", if PHONE { "Colors the app with the cover of the song that is playing" } else { "Colors the window with the cover of the song that is playing" }, redraw, cx))
                 .when(cover, |d| d.children([Dial::CoverBright, Dial::CoverBlur].into_iter().filter_map(|d| self.dial(d, cx))))
                 .child(row("Custom app background", behind, cx).child(choose_back))
                 .when(own && !cover, |d| d.children([Dial::BackBlur, Dial::BackOpacity].into_iter().filter_map(|d| self.dial(d, cx)))),
@@ -909,6 +927,9 @@ impl SettingsPage {
         let again = move |cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.check_youtube(cx));
         };
+        if PHONE {
+            return group("YouTube").child(self.saver(cx));
+        }
         group("YouTube")
             .child(self.saver(cx))
             .child(
@@ -930,7 +951,7 @@ impl SettingsPage {
     fn sharing(&self, cx: &mut Context<Self>) -> Group {
         let on = self.core.store.read(cx).flag("riff_lan_on", false);
         let ip = self.devices["localIp"].as_str().unwrap_or("");
-        let hint = if on && !ip.is_empty() { format!("This computer is {ip}") } else { "Anyone running Riff on your network can then read and add to your library, and play songs here".into() };
+        let hint = if on && !ip.is_empty() { format!("{} is {ip}", here_first()) } else { "Anyone running Riff on your network can then read and add to your library, and play songs here".into() };
         let core = self.core.clone();
         let list = self.devices["devices"].as_array().cloned().unwrap_or_default();
         group("Other devices on this Wi-Fi")
@@ -1035,6 +1056,13 @@ impl SettingsPage {
     fn dial(&self, wanted: Dial, cx: &App) -> Option<Div> {
         let (dial, slider) = self.dials.iter().find(|(d, _)| *d == wanted)?;
         let value = dial.read(&self.core, cx);
+        if PHONE {
+            return Some(
+                row(dial.about().0, "", cx)
+                    .child(div().flex_none().text_size(px(13.0)).child(dial.label(value)))
+                    .child(div().id(dial.about().0).w_full().child(slider.clone())),
+            );
+        }
         Some(
             row(dial.about().0, "", cx)
                 .child(div().id(dial.about().0).flex_none().w(px(250.0)).child(slider.clone()))
@@ -1057,7 +1085,7 @@ impl SettingsPage {
                 .h(px(30.0))
                 .rounded(px(8.0))
                 .bg(t.raised)
-                .cursor_pointer()
+                .aim()
                 .hover(|s| s.bg(t.active))
                 .font_weight(FontWeight::SEMIBOLD)
                 .child(sign)
@@ -1134,7 +1162,7 @@ impl SettingsPage {
                                 .w(px(46.0))
                                 .h(px(30.0))
                                 .rounded(px(7.0))
-                                .cursor_pointer()
+                                .aim()
                                 .text_size(px(12.0))
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .when(on, |d| d.bg(t.text).text_color(t.window))
@@ -1157,7 +1185,7 @@ impl SettingsPage {
             }
             _ => {
                 body.push(div().flex().flex_none().justify_center().py(px(26.0)).text_size(px(40.0)).font_weight(FontWeight::BOLD).child(sleep).into_any_element());
-                body.push(div().flex().flex_none().justify_center().gap(px(8.0)).child(button("sleep", if sleeping { "Change" } else { "Set timer" }).look(Look::Accent).click(|event, _, cx| super::bar::sleep_menu(event.position(), cx))).when(sleeping, |d| {
+                body.push(div().flex().flex_none().justify_center().gap(px(8.0)).child(button("sleep", if sleeping { "Change" } else { "Set timer" }).look(Look::Accent).click(|event, _, cx| super::rows::sleep_menu(event.position(), cx))).when(sleeping, |d| {
                     d.child(button("wake", "Turn off").click(cx.listener(|this, _, _, cx| this.core.player.update(cx, |p, cx| p.sleep_in(None, cx)))))
                 }).into_any_element());
             }
@@ -1250,7 +1278,7 @@ impl SettingsPage {
                     }))))
                     .children(dials(&[Dial::Vocal, Dial::Air, Dial::Bass]))
                 }),
-            group("Sleep timer").child(row("Stop the music", sleep, cx).child(button("sleep", "Set").icon("clock").click(|event, _, cx| super::bar::sleep_menu(event.position(), cx)))),
+            group("Sleep timer").child(row("Stop the music", sleep, cx).child(button("sleep", "Set").icon("clock").click(|event, _, cx| super::rows::sleep_menu(event.position(), cx)))),
             group("Keep").child(self.flag(
                 "riff_persist_sound_settings",
                 false,
@@ -1304,6 +1332,9 @@ impl SettingsPage {
                 row("Audio output device", device, cx).child(button("output", "Change").off(self.outputs.is_empty()).click(cx.listener(|this, e, _, cx| this.pick_output(e, cx)))),
             ),
         ]
+        .into_iter()
+        .take(if PHONE { 2 } else { 3 })
+        .collect()
     }
 
     fn look(&self, cx: &mut Context<Self>) -> Vec<Group> {
@@ -1327,7 +1358,7 @@ impl SettingsPage {
                     .rounded_full()
                     .border_2()
                     .border_color(if on { t.text } else { gpui::transparent_black() })
-                    .cursor_pointer()
+                    .aim()
                     .hover(|s| s.opacity(0.8))
                     .child(div().size(px(24.0)).rounded_full().bg(rgb(color)))
                     .on_click(move |_, _, cx| {
@@ -1364,8 +1395,9 @@ impl SettingsPage {
             .flex()
             .flex_col()
             .flex_1()
+            .min_w_0()
             .gap(px(9.0))
-            .cursor_pointer()
+            .aim()
             .child(
                 div()
                     .flex()
@@ -1377,7 +1409,7 @@ impl SettingsPage {
                     .bg(t.window)
                     .border_2()
                     .border_color(if on { now.text } else { now.text.opacity(0.1) })
-                    .child(div().flex().flex_col().flex_none().w(px(74.0)).gap(px(8.0)).p(px(8.0)).rounded(px(7.0)).bg(t.card).children([30.0, 38.0, 24.0].map(line)))
+                    .when(!PHONE, |d| d.child(div().flex().flex_col().flex_none().w(px(74.0)).gap(px(8.0)).p(px(8.0)).rounded(px(7.0)).bg(t.card).children([30.0, 38.0, 24.0].map(line))))
                     .child(
                         div()
                             .flex()
@@ -1387,7 +1419,7 @@ impl SettingsPage {
                             .p(px(10.0))
                             .rounded(px(7.0))
                             .bg(t.panel)
-                            .child(div().flex().flex_col().gap(px(7.0)).child(bar(76.0, 8.0, t.text)).child(bar(116.0, 5.0, t.muted)))
+                            .child(div().flex().flex_col().gap(px(7.0)).child(bar(76.0, 8.0, t.text)).child(bar(if PHONE { 100.0 } else { 116.0 }, 5.0, t.muted)))
                             .child(div().flex().items_center().gap(px(8.0)).child(div().size(px(20.0)).rounded_full().bg(t.accent)).child(div().flex_1().h(px(4.0)).rounded_full().bg(t.active).child(div().w(relative(0.55)).h_full().rounded_full().bg(t.accent)))),
                     ),
             )
@@ -1400,6 +1432,17 @@ impl SettingsPage {
 
     fn interface(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
+        if PHONE {
+            let bars = self.flag("riff_stage_visualizer", true, "Visualizer in the player", "Moves with the music under the cover", |_, _, _| {}, cx);
+            let fewer = tv().then(|| {
+                let after = |_: &Core, on: bool, cx: &mut App| {
+                    crate::widgets::set_light(on);
+                    cx.refresh_windows();
+                };
+                self.flag("riff_tv_light", crate::widgets::light(), "Light mode", "Fewer effects and less memory, for slower TVs", after, cx)
+            });
+            return vec![group("Player").children(fewer).child(bars)];
+        }
         vec![
             group("Window")
                 .child(self.flag("riff_auto_mini_minimize", false, "Auto-show miniplayer on minimize", "It sits at the top of the screen and opens when you point at it", |_, _, _| {}, cx))
@@ -1423,6 +1466,10 @@ impl SettingsPage {
 
     fn advanced(&self, cx: &mut Context<Self>) -> Vec<Group> {
         const QUALITY: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High"), ("max", "Max")];
+        if PHONE {
+            let quality = row("Song quality", "Used from the next song on", cx).child(self.options("riff_audio_quality", "medium", QUALITY, |_, _| {}, cx));
+            return vec![group("Riff").child(quality), self.youtube(cx), self.proxy(cx)];
+        }
         let many = paths::startup_flag("multiInstance");
         let shortcut = launcher::info()["installed"] == true;
         vec![
@@ -1455,13 +1502,14 @@ impl SettingsPage {
                         .items_center()
                         .gap(px(18.0))
                         .p(px(20.0))
-                        .child(div().id("avatar").flex_none().cursor_pointer().child(face(76.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
+                        .when(PHONE, |d| d.flex_wrap())
+                        .child(div().id("avatar").flex_none().aim().child(face(76.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
                         .child(
                             div()
                                 .flex()
                                 .flex_col()
                                 .flex_1()
-                                .min_w_0()
+                                .min_w(px(if PHONE { 190.0 } else { 0.0 }))
                                 .gap(px(2.0))
                                 .child(
                                     div().flex().items_center().gap(px(6.0)).child(div().truncate().text_size(px(24.0)).font_weight(FontWeight::BOLD).child(name)).child(icon_button("rename", "edit").size(30.0, 14.0).tip("Change nickname").click(move |_, _, cx| {
@@ -1469,7 +1517,7 @@ impl SettingsPage {
                                         ask_text("Nickname", old.clone(), "Save", move |name, cx| core.store.update(cx, |s, cx| s.set("riff_user_nickname", name.trim(), cx)), cx)
                                     })),
                                 )
-                                .child(div().text_size(px(13.0)).text_color(t.muted).child("Your name and picture stay on this computer")),
+                                .child(div().text_size(px(13.0)).text_color(t.muted).child(format!("Your name and picture stay on {}", here()))),
                         )
                         .when(!self.core.store.read(cx).text("riff_user_avatar").is_empty(), |d| d.child(button("no-picture", "Remove").look(Look::Ghost).click(|_, _, cx| files::set_avatar("", cx))))
                         .child(button("picture", "Change picture").click(|_, _, cx| files::choose_avatar(cx))),
@@ -1485,7 +1533,7 @@ impl SettingsPage {
                 .text_size(px(13.0))
                 .text_color(t.muted)
                 .child("Riff made by rootless, support me:")
-                .child(div().id("support").ml(px(4.0)).cursor_pointer().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("t.me/riffplayer").on_click(|_, _, cx| cx.open_url("https://t.me/riffplayer")))
+                .child(div().id("support").ml(px(4.0)).aim().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("t.me/riffplayer").on_click(|_, _, cx| cx.open_url("https://t.me/riffplayer")))
                 .child(div().flex_1())
                 .child(format!("v{}", updater::VERSION))),
         ]
@@ -1499,7 +1547,10 @@ impl SettingsPage {
     fn lyrics(&self, cx: &mut Context<Self>) -> Vec<Group> {
         const SOURCES: &[(&str, &str)] =
             &[("auto", "Auto"), ("lrclib", "LRCLIB"), ("musixmatch", "Musixmatch"), ("kugou", "KuGou"), ("netease", "NetEase"), ("genius", "Genius")];
-        vec![group("Lists").child(self.flag("riff_sp_table_cols", true, "Show table columns", "Album, plays and date added in playlists and liked songs, when there is room", |_, _, _| {}, cx)), group("Lyrics").child(self.flag("riff_lyrics_fullscreen_only", true, "Show lyrics only in fullscreen mode", "Turn off to open them in the Now Playing panel too", |_, _, _| {}, cx)).child(row("Lyrics source", "Used from the next song on", cx).flex_col().items_start().child(self.options("riff_lyrics_source", "auto", SOURCES, |_, _| {}, cx))).child(row("Translate into", "Turn translation on under the lyrics", cx).flex_col().items_start().child(self.options("riff_tr_lang", "en", LANGUAGES, |_, _| {}, cx)))]
+        let lists = group("Lists").child(self.flag("riff_sp_table_cols", true, "Show table columns", "Album, plays and date added in playlists and liked songs, when there is room", |_, _, _| {}, cx));
+        let panel = self.flag("riff_lyrics_fullscreen_only", true, "Show lyrics only in fullscreen mode", "Turn off to open them in the Now Playing panel too", |_, _, _| {}, cx);
+        let words = group("Lyrics").when(!PHONE, |g| g.child(panel)).child(row("Lyrics source", "Used from the next song on", cx).flex_col().items_start().child(self.options("riff_lyrics_source", "auto", SOURCES, |_, _| {}, cx))).child(row("Translate into", "Turn translation on under the lyrics", cx).flex_col().items_start().child(self.options("riff_tr_lang", "en", LANGUAGES, |_, _| {}, cx)));
+        if PHONE { vec![words] } else { vec![lists, words] }
     }
 
     fn library(&self, cx: &mut Context<Self>) -> Vec<Group> {
@@ -1517,6 +1568,7 @@ impl SettingsPage {
             part("Your own music", "library", 4),
             part("Everything else", "other", 5),
         ];
+        let parts: Vec<Part> = parts.into_iter().filter(|p| !PHONE || !p.name.starts_with("Tools")).collect();
         let total = bytes("total");
         let change = total as f64 - self.disk.read(cx).first();
         let moved = match change {
@@ -1556,6 +1608,7 @@ impl SettingsPage {
                             .flex()
                             .items_end()
                             .gap(px(14.0))
+                            .when(PHONE, |d| d.flex_wrap())
                             .child(div().flex_1().child(heading(if self.sizes.is_null() { "Measuring…".to_string() } else { size(total) }).text_size(px(34.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(moved)))
                             .child(button("clear", "Clear cache").click(clear)),
                     )
@@ -1566,17 +1619,17 @@ impl SettingsPage {
             group("Limits")
                 .child(
                     panel()
-                        .child(div().flex().items_center().child(div().flex_1().child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("Cache limit")).child(div().text_size(px(13.0)).text_color(t.muted).child(room))).child(segmented(cx).children(limits)))
+                        .child(div().flex().items_center().when(PHONE, |d| d.flex_wrap().gap(px(10.0))).child(div().flex_1().when(PHONE, |d| d.min_w(px(230.0))).child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("Cache limit")).child(div().text_size(px(13.0)).text_color(t.muted).child(room))).child(segmented(cx).children(limits)))
                         .when(limit > 0, |d| d.child(meter(kept as f64 / (limit as f64 * 1e9)))),
                 )
                 .when(disk > 0, |d| {
-                    d.child(panel().child(div().child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("This disk")).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} free of {}", size(free), size(disk))))).child(meter(1.0 - free as f64 / disk as f64)))
+                    d.child(panel().child(div().child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child(if PHONE { "This phone" } else { "This disk" })).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} free of {}", size(free), size(disk))))).child(meter(1.0 - free as f64 / disk as f64)))
                 }),
             group("Your music")
                 .child(
-                    row("Songs on this computer", "They show up in My files", cx)
-                        .child(button("files", "Add files").click(|_, _, cx| files::add_music(false, cx)))
-                        .child(button("folder", "Add folder").click(|_, _, cx| files::add_music(true, cx))),
+                    row(format!("Songs on {}", here()), "They show up in My files", cx)
+                        .when(!PHONE, |d| d.child(button("files", "Add files").click(|_, _, cx| files::add_music(false, cx))))
+                        .child(button("folder", if PHONE { "Find songs" } else { "Add folder" }).click(|_, _, cx| files::add_music(true, cx))),
                 )
                 .child(
                     row("Playlists", "Saved as one JSON file", cx)
@@ -1596,6 +1649,9 @@ impl SettingsPage {
                 .child(row("Music folder", paths::DATA_DIR.display().to_string(), cx).child(button("data", "Open").click(|_, _, cx| cx.open_with_system(&paths::DATA_DIR)))),
             group("Tools").child(row("Required tools", format!("yt-dlp {}, ffmpeg {}", ready("ytDlp"), ready("ffmpeg")), cx)),
         ]
+        .into_iter()
+        .take(if PHONE { 4 } else { 6 })
+        .collect()
     }
 
     fn connect_lastfm(&mut self, cx: &mut Context<Self>) {
@@ -1656,14 +1712,15 @@ impl SettingsPage {
         let again: fn(&Core, bool, &mut App) = |core, _, cx| core.player.update(cx, |p, cx| p.presence(cx));
         let state = if linked { format!("Connected as {user}") } else if keyed { "Not connected".into() } else { "Add your Last.fm API key and secret first".into() };
         let core = self.core.clone();
+        let discord = group("Discord")
+                .child(row("Show what you play", "Discord has to be running on this computer", cx).child(switch("discord", on, cx).on_click(cx.listener(move |this, _, _, cx| this.share_song(!on, cx)))))
+                .child(self.flag("riff_discord_artist_status", true, "Show the artist in your status", "", again, cx))
+                .child(self.flag("riff_discord_rpc_source_icon", true, "Show where the song comes from", "", again, cx));
         vec![
             group("Import").child(
                 row("Playlist from a link", "Spotify, Apple Music, YouTube, SoundCloud, Deezer, Yandex Music, VK, TikTok", cx).child(button("link", "Import").look(Look::Accent).click(|_, _, cx| actions::import_link(cx))),
             ),
-            group("Discord")
-                .child(row("Show what you play", "Discord has to be running on this computer", cx).child(switch("discord", on, cx).on_click(cx.listener(move |this, _, _, cx| this.share_song(!on, cx)))))
-                .child(self.flag("riff_discord_artist_status", true, "Show the artist in your status", "", again, cx))
-                .child(self.flag("riff_discord_rpc_source_icon", true, "Show where the song comes from", "", again, cx)),
+            discord,
             group("Last.fm")
                 .child(
                     row("Account", state, cx)
@@ -1683,6 +1740,11 @@ impl SettingsPage {
                 )
                 .child(self.flag("riff_lastfm_enabled", true, "Send songs you play", "After half of a song, or four minutes", |_, _, _| {}, cx)),
         ]
+        .into_iter()
+        .enumerate()
+        .filter(|(at, _)| !PHONE || *at != 1)
+        .map(|(_, g)| g)
+        .collect()
     }
 
     fn memory(&self, cx: &mut Context<Self>) -> Vec<Group> {
@@ -1693,6 +1755,7 @@ impl SettingsPage {
         let held = (self.pictures as u64).min(bytes("app"));
         let part = |name, value, color| Part { name, value, color: slot(color, t.dark) };
         let parts = [part("Riff itself", bytes("app") - held, 0), part("Pictures ready to draw", held, 1), part("Helpers, like yt-dlp", helpers, 2)];
+        let parts = &parts[..if PHONE { 2 } else { 3 }];
         let ram = self.ram.read(cx);
         let stat = |name: &'static str, value: f64| {
             div().flex().flex_col().items_end().child(div().text_size(px(13.0)).text_color(t.muted).child(name)).child(div().text_size(px(17.0)).font_weight(FontWeight::SEMIBOLD).child(size(value as u64)))
@@ -1707,16 +1770,16 @@ impl SettingsPage {
                                 .flex()
                                 .items_end()
                                 .gap(px(28.0))
-                                .child(div().flex_1().child(heading(size(total)).text_size(px(34.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{:.1}% of this computer's memory", total as f64 / whole as f64 * 100.0))))
+                                .child(div().flex_1().child(heading(size(total)).text_size(px(34.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{:.1}% of {}'s memory", total as f64 / whole as f64 * 100.0, here()))))
                                 .child(average)
                                 .child(peak),
                         )
                         .child(self.ram.clone()),
                 )
-                .child(panel().child(segments(&parts, total)).child(legend(&parts, |v| size(v as u64), t.muted))),
-            group("This computer").tall(3.0).child(
+                .child(panel().child(segments(parts, total)).child(legend(parts, |v| size(v as u64), t.muted))),
+            group(here_first()).tall(3.0).child(
                 panel()
-                    .child(div().child(heading(format!("{:.0}% in use", used as f64 / whole as f64 * 100.0)).text_size(px(22.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} of {}, all programs together", size(used), size(whole)))))
+                    .child(div().child(heading(format!("{:.0}% in use", used as f64 / whole as f64 * 100.0)).text_size(px(22.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} of {}, all {} together", size(used), size(whole), if PHONE { "apps" } else { "programs" }))))
                     .child(self.computer.clone()),
             ),
             group("Free memory").child(row("Clear the RAM cache", "Drops pictures that are not on screen. They load again when needed.", cx).child(button("free", "Clear").click(cx.listener(|_, _, _, cx| {
@@ -1782,13 +1845,13 @@ impl SettingsPage {
                 .flex()
                 .flex_none()
                 .items_center()
-                .gap(px(22.0))
-                .p(px(24.0))
+                .gap(px(if PHONE { 16.0 } else { 22.0 }))
+                .p(px(if PHONE { 18.0 } else { 24.0 }))
                 .rounded(px(14.0))
                 .border_1()
                 .border_color(rust.opacity(0.22))
                 .bg(rust.opacity(0.1))
-                .child(logo(92.0))
+                .child(logo(if PHONE { 64.0 } else { 92.0 }))
                 .child(
                     div()
                         .flex()
@@ -1808,7 +1871,7 @@ impl SettingsPage {
                         .flex_wrap()
                         .gap(px(8.0))
                         .child(tile("Rust", "The language the whole app is written in"))
-                        .child(tile("GPUI", "Draws the interface on your graphics card. Made for the Zed editor."))
+                        .child(tile("GPUI", if PHONE { "Draws the interface with the graphics chip. Made for the Zed editor." } else { "Draws the interface on your graphics card. Made for the Zed editor." }))
                         .child(tile("Symphonia", "Decodes the music for Riff's own sound engine")),
                 )),
             group("Made by")
@@ -1818,11 +1881,12 @@ impl SettingsPage {
                         .child(link("original", "GitHub", "https://github.com/rootscripts/riff"))
                         .child(link("rootless", "Telegram", "https://t.me/riffplayer"))
                         .child(link("coffee", "Buy a coffee", "https://ko-fi.com/rootlesszen")),
-                ),
+                )
+                .when(PHONE, |g| g.child(row("gpui-mobile", "Makes GPUI work on Android", cx).child(link("mobile", "GitHub", "https://github.com/itsbalamurali/gpui-mobile")))),
             group("Updates").child(self.update_row(cx)),
             group("Help")
                 .child(row("Diagnostics", "Copy details to include in a bug report", cx).child(button("copy", "Copy").click(|_, _, cx| files::copy_diagnostics(cx))))
-                .child(row("Logs", "Open the folder that holds the log files", cx).child(button("logs", "Open folder").click(|_, _, cx| cx.open_with_system(&logger::dir())))),
+                .when(!PHONE, |g| g.child(row("Logs", "Open the folder that holds the log files", cx).child(button("logs", "Open folder").click(|_, _, cx| cx.open_with_system(&logger::dir()))))),
         ]
     }
 
@@ -1839,6 +1903,29 @@ impl SettingsPage {
 
     fn bar(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = theme(cx);
+        if PHONE {
+            let title = if self.tab == Tab::Home { "Settings" } else { shown(self.tab).1 };
+            return div()
+                .flex()
+                .flex_none()
+                .items_center()
+                .gap(px(8.0))
+                .pl(px(6.0))
+                .pr(px(16.0))
+                .pb(px(8.0))
+                .when(tv(), |d| d.pl(px(16.0)).pt(px(10.0)))
+                .when(!tv(), |d| {
+                    d.child(icon_button("settings-back", "left").size(44.0, 20.0).color(t.text).click(cx.listener(|this, _, _, cx| {
+                        if !this.back(cx) {
+                            cx.defer(super::leave_settings);
+                        }
+                    })))
+                })
+                .child(heading(title).flex_1().truncate().text_size(px(22.0)))
+                .when(self.tab == Tab::Home, |d| {
+                    d.child(div().flex().flex_none().items_center().gap(px(9.0)).w(px(168.0)).h(px(42.0)).px(px(14.0)).rounded_full().bg(t.text.opacity(0.07)).text_size(px(14.0)).child(icon("search", 15.0).text_color(t.muted)).child(self.find.clone()))
+                });
+        }
         let tabs = std::iter::once((Tab::Home, "Settings", "settings", t.text)).chain(SECTIONS.iter().map(|s| (s.0, s.1, s.3, paint(s.4))));
         let tabs: Vec<_> = tabs
             .map(|(tab, name, symbol, color)| {
@@ -1852,7 +1939,7 @@ impl SettingsPage {
                     .h(px(40.0))
                     .px(px(11.0))
                     .rounded_full()
-                    .cursor_pointer()
+                    .aim()
                     .bg(if tab == Tab::Home { t.text.opacity(0.12 * part) } else { color.opacity(0.24 * part) })
                     .hover(|s| s.bg(if on { color.opacity(0.24) } else { t.text.opacity(0.08) }))
                     .child(icon(symbol, 18.0).text_color(t.text.opacity(0.62 + 0.38 * part)))
@@ -1891,7 +1978,7 @@ impl SettingsPage {
 
     fn found(&self, wanted: &str, cx: &mut Context<Self>) -> AnyElement {
         let t = theme(cx);
-        let list: Vec<_> = PLACES.iter().filter(|(name, tab)| name.to_lowercase().contains(wanted) || shown(*tab).1.to_lowercase().contains(wanted)).collect();
+        let list: Vec<_> = PLACES.iter().filter(|(name, _)| !PHONE || !DESKTOP_ONLY.contains(name)).filter(|(name, tab)| name.to_lowercase().contains(wanted) || shown(*tab).1.to_lowercase().contains(wanted)).collect();
         if list.is_empty() {
             return crate::widgets::note("search", "Nothing found", "Try another word", cx).into_any_element();
         }
@@ -1909,7 +1996,7 @@ impl SettingsPage {
                     .h(px(58.0))
                     .px(px(10.0))
                     .rounded(px(15.0))
-                    .cursor_pointer()
+                    .aim()
                     .hover(|s| s.bg(t.text.opacity(0.07)))
                     .child(badge(symbol, 40.0, paint(color), cx))
                     .child(div().flex_1().min_w_0().child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(name)).child(div().text_size(px(12.5)).text_color(t.muted).child(section)))
@@ -1924,8 +2011,12 @@ impl SettingsPage {
         let own = [
             ("Same loudness", "For every song", "volume", store.flag("riff_audio_normalize", false)),
             ("Endless music", "Adds similar songs", "radio", store.flag("riff_autoplay", true)),
-            ("Cover colors", "Behind the window", "palette", store.flag("riff_adv_cover_bg", true)),
-            ("Discord status", "Shows your song", "nav-links", storage::discord_enabled()),
+            ("Cover colors", if PHONE { "Behind the app" } else { "Behind the window" }, "palette", store.flag("riff_adv_cover_bg", true)),
+            if PHONE {
+                ("Translate lyrics", "Under each line", "lyrics", store.flag("riff_lyrics_translate", false))
+            } else {
+                ("Discord status", "Shows your song", "nav-links", storage::discord_enabled())
+            },
         ];
         let cols = if room > 860.0 { 4.0 } else { 2.0 };
         let wide = ((room - 12.0 * (cols - 1.0)) / cols).floor();
@@ -1942,7 +2033,7 @@ impl SettingsPage {
                     .h(px(76.0))
                     .px(px(16.0))
                     .rounded(px(22.0 + 8.0 * lit))
-                    .cursor_pointer()
+                    .aim()
                     .bg(t.card.blend(t.text.opacity(0.05 + 0.05 * part)).blend(t.accent.opacity(lit * (1.0 - 0.1 * part))))
                     .text_color(front)
                     .child(icon(symbol, 23.0).text_color(front))
@@ -1966,6 +2057,7 @@ impl SettingsPage {
                         core.store.update(cx, |s, cx| s.set_flag("riff_adv_cover_bg", !on, cx));
                         cx.refresh_windows();
                     }
+                    _ if PHONE => core.store.update(cx, |s, cx| s.set_flag("riff_lyrics_translate", !on, cx)),
                     _ => this.share_song(!on, cx),
                 }
             }))
@@ -1993,7 +2085,7 @@ impl SettingsPage {
             .bg(if picture.is_empty() { gpui::black().blend(t.accent.opacity(0.3)) } else { gpui::black() })
             .child(div().absolute().inset_0().opacity(0.8).child(backdrop(picture, room, 148.0, 24.0, Paint::Haze)))
             .child(div().absolute().inset_0().rounded(px(24.0)).bg(gpui::black().opacity(0.3)))
-            .child(div().id("face").relative().flex_none().cursor_pointer().child(face(84.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
+            .child(div().id("face").relative().flex_none().aim().child(face(84.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
             .child(
                 div()
                     .relative()
@@ -2026,13 +2118,13 @@ impl SettingsPage {
                 let t = theme(cx);
                 let art = match tab {
                     Tab::Theme => div().absolute().right(px(22.0)).top(px(22.0)).flex().children(ACCENTS.iter().take(6).enumerate().map(|(i, c)| {
-                        div().size(px(34.0)).ml(px(if i == 0 { 0.0 } else { -14.0 + 8.0 * part })).rounded_full().border_2().border_color(t.card).bg(rgb(*c))
+                        div().size(px(if PHONE { 28.0 } else { 34.0 })).ml(px(if i == 0 { 0.0 } else { -14.0 + 8.0 * part })).rounded_full().border_2().border_color(t.card).bg(rgb(*c))
                     })),
-                    Tab::Audio => div().absolute().right(px(24.0)).top(px(22.0)).h(px(58.0)).flex().items_end().gap(px(5.0)).children(bands.iter().enumerate().map(|(i, level)| {
+                    Tab::Audio => div().absolute().right(px(24.0)).top(px(if PHONE { 14.0 } else { 22.0 })).h(px(58.0)).flex().items_end().gap(px(5.0)).children(bands.iter().enumerate().map(|(i, level)| {
                         let sway = 0.22 * part * (i as f32 * 1.7 + part * 4.0).sin();
                         div().w(px(8.0)).h(px(58.0 * ((level + 12.0) / 24.0 + sway).clamp(0.1, 1.0))).rounded_full().bg(color.opacity(0.6 + 0.4 * part))
                     })),
-                    _ => div().absolute().right(px(16.0)).top(px(18.0 - 5.0 * part)).child(icon(symbol, 58.0 + 6.0 * part).text_color(color.opacity(0.24 + 0.3 * part))),
+                    _ => div().absolute().right(px(16.0)).top(px(18.0 - 5.0 * part)).child(icon(symbol, if PHONE { 40.0 } else { 58.0 } + 6.0 * part).text_color(color.opacity(0.24 + 0.3 * part))),
                 };
                 div()
                     .relative()
@@ -2044,11 +2136,11 @@ impl SettingsPage {
                     .p(px(18.0))
                     .rounded(px(22.0))
                     .overflow_hidden()
-                    .cursor_pointer()
+                    .aim()
                     .bg(t.card.blend(color.opacity(0.13 + 0.13 * part)))
                     .child(art)
-                    .children(figure.map(|f| heading(f).absolute().left(px(18.0)).top(px(16.0)).text_size(px(24.0))))
-                    .child(heading(name).relative().text_size(px(17.0)))
+                    .children(figure.map(|f| heading(f).absolute().left(px(18.0)).top(px(16.0)).text_size(px(if PHONE { 19.0 } else { 24.0 }))))
+                    .child(heading(name).relative().text_size(px(if PHONE { 15.0 } else { 17.0 })))
                     .child(div().relative().truncate().text_size(px(12.5)).text_color(t.text.opacity(0.68)).child(about))
             })
             .click(cx.listener(move |this, _, _, cx| this.open(tab, cx)))
@@ -2082,14 +2174,14 @@ fn banner(section: &'static Section, cx: &App) -> Div {
         .flex_none()
         .flex_col()
         .justify_end()
-        .h(px(124.0))
+        .h(px(if PHONE { 96.0 } else { 124.0 }))
         .mb(px(26.0))
         .p(px(24.0))
         .rounded(px(24.0))
         .overflow_hidden()
         .bg(gpui::linear_gradient(90.0, gpui::linear_color_stop(back, 0.0), gpui::linear_color_stop(t.card.blend(color.opacity(0.08)), 1.0)))
-        .child(div().absolute().right(px(34.0)).top(px(14.0)).child(icon(symbol, 96.0).text_color(color.opacity(0.5))))
-        .child(heading(name).relative().text_size(px(32.0)).line_height(px(42.0)))
+        .child(div().absolute().right(px(if PHONE { 18.0 } else { 34.0 })).top(px(14.0)).child(icon(symbol, if PHONE { 52.0 } else { 96.0 }).text_color(color.opacity(0.5))))
+        .child(heading(name).relative().text_size(px(if PHONE { 22.0 } else { 32.0 })).line_height(px(if PHONE { 30.0 } else { 42.0 })))
         .child(div().relative().text_size(px(14.0)).text_color(t.text.opacity(0.74)).child(about))
 }
 
@@ -2113,7 +2205,8 @@ impl Render for SettingsPage {
         if self.audio {
             return self.popover(cx);
         }
-        let room = super::shell::room(window, cx) - 52.0;
+        let side = if PHONE { 16.0 } else { 26.0 };
+        let room = super::shell::room(window, cx) - 2.0 * side;
         let wanted = self.find.read(cx).text().trim().to_lowercase();
         let groups = match self.tab {
             Tab::Home => Vec::new(),
@@ -2148,7 +2241,7 @@ impl Render for SettingsPage {
             .flex_col()
             .size_full()
             .child(self.bar(room, window, cx))
-            .child(div().id(("body", self.tab as usize)).flex_1().min_h_0().overflow_y_scroll().px(px(26.0)).pt(px(6.0)).pb(px(24.0)).child(body))
+            .child(div().id(("body", self.tab as usize)).flex_1().min_h_0().overflow_y_scroll().px(px(side)).pt(px(6.0)).pb(px(24.0)).child(body))
             .into_any_element()
     }
 }

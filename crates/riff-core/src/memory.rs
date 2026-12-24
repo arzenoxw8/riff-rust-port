@@ -34,7 +34,7 @@ pub fn usage() -> Value {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 mod platform {
     use std::fs;
 
@@ -146,7 +146,7 @@ mod platform {
     }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 mod platform {
     pub fn processes() -> Vec<(String, u64)> {
         Vec::new()

@@ -39,7 +39,7 @@ pub fn header(cover: SharedString, width: f32, height: f32, cx: &App) -> Div {
 pub fn panel(cover: SharedString, height: f32, cx: &App) -> Option<Div> {
     let store = core(cx).store.read(cx);
     let on = store.flag("riff_adv_banners", true) && store.flag("riff_adv_track_banners", false);
-    on.then(|| div().absolute().inset_0().opacity(strength(cx)).child(backdrop(media(cover, cx), 351.0, height, 12.0, paint(true, cx))))
+    on.then(|| div().absolute().inset_0().opacity(strength(cx)).child(backdrop(media(cover, cx), if cfg!(phone) { 440.0 } else { 351.0 }, height, 12.0, paint(true, cx))))
 }
 
 pub fn glass(normal: f32, cx: &App) -> f32 {
@@ -56,6 +56,9 @@ pub fn hero(picture: SharedString, width: f32, height: f32) -> crate::pictures::
 }
 
 pub fn behind(cover: SharedString, area: Size<Pixels>, cx: &App) -> Option<Div> {
+    if crate::widgets::light() {
+        return None;
+    }
     let store = core(cx).store.read(cx);
     let (width, height) = (f32::from(area.width), f32::from(area.height));
     let layer = div().absolute().inset_0().overflow_hidden();

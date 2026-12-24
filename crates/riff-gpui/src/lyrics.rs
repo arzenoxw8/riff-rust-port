@@ -5,7 +5,7 @@ use crate::motion::{beat, smooth};
 use crate::theme::theme;
 use crate::track::Song;
 use crate::ui::{Core, core};
-use crate::widgets::{note, spinner};
+use crate::widgets::{Aim, note, spinner};
 use gpui::{
     App, Bounds, ClickEvent, ContentMask, Context, Div, Font, FontWeight, InteractiveElement, IntoElement, ParentElement, Pixels, Point, Render, ScrollDelta,
     ScrollEvent, SharedString, StatefulInteractiveElement, Styled, Subscription, Task, TextAlign, TextRun, Window, canvas, div, fill, point,
@@ -366,7 +366,7 @@ impl Lyrics {
         let t = theme(cx);
         let on = self.core.store.read(cx).flag("riff_lyrics_translate", false);
         let small = |id: &'static str, text: &'static str| {
-            div().id(id).flex().items_center().justify_center().size(px(26.0)).rounded_full().cursor_pointer().text_size(px(15.0)).hover(|s| s.bg(t.text.opacity(0.12))).child(text)
+            div().id(id).flex().items_center().justify_center().size(px(26.0)).rounded_full().aim().text_size(px(15.0)).hover(|s| s.bg(t.text.opacity(0.12))).child(text)
         };
         let row = div()
             .flex()
@@ -392,7 +392,7 @@ impl Lyrics {
                     .h(px(26.0))
                     .px(px(11.0))
                     .rounded_full()
-                    .cursor_pointer()
+                    .aim()
                     .map(|d| if on { d.bg(t.text).text_color(t.window) } else { d.hover(|s| s.bg(t.text.opacity(0.12))) })
                     .child("Translate")
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -477,7 +477,7 @@ impl Lyrics {
             let step = if first { 1.0 } else { 1.0 - (-pass * 7.0).exp() };
             self.scroll += (goal - self.scroll) * step;
         }
-        let moving = timed && !free && (goal - self.scroll).abs() > 0.4;
+        let moving = timed && !free && (goal - self.scroll).abs() > if crate::widgets::PHONE { 1.0 } else { 0.4 };
         let mouse = window.mouse_position();
         let step = size * LEADING;
         let origin = area.origin;
@@ -546,6 +546,8 @@ impl Lyrics {
             self.sleep(rest, cx);
         } else if !moving && turn >= 1.0 {
             self.sleep(beat().as_secs_f64(), cx);
+        } else if crate::widgets::PHONE {
+            self.sleep(if crate::widgets::light() { 1.0 / 30.0 } else { 1.0 / 60.0 }, cx);
         } else {
             window.request_animation_frame();
         }

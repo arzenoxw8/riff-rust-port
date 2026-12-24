@@ -5,7 +5,6 @@ use crate::sound::{Blend, Filter, Shape};
 use crate::store::Store;
 use crate::ui::{core, refresh_theme, toast};
 use gpui::{App, AppContext, Context, Entity, Global, SharedString, Subscription, Task};
-use riff_core::paths;
 use riff_core::plugins::{self, Plugin, Setting};
 use script::{Message, Scripts, Wish};
 use serde_json::{Map, Value, json};
@@ -280,7 +279,18 @@ impl Plugins {
 
     fn save_file(&self, file: String, id: u64, name: String, text: String, cx: &mut Context<Self>) {
         let name = name.replace(['/', '\\'], "-");
-        let asked = cx.prompt_for_new_path(&paths::home(), Some(&name));
+        #[cfg(phone)]
+        {
+            let _ = cx;
+            let reply = match crate::system::save(&name, text.as_bytes()) {
+                Ok(()) => json!({ "value": true }),
+                Err(problem) => json!({ "error": problem }),
+            };
+            return self.tell(Message::Answer { file, id, reply });
+        }
+        #[cfg(not(phone))]
+        {
+        let asked = cx.prompt_for_new_path(&riff_core::paths::home(), Some(&name));
         cx.spawn(async move |this, cx| {
             let reply = match asked.await {
                 Ok(Ok(Some(path))) => match std::fs::write(path, text) {
@@ -293,6 +303,7 @@ impl Plugins {
             let _ = this.update(cx, |this, _| this.tell(Message::Answer { file, id, reply }));
         })
         .detach();
+        }
     }
 
     fn open_file(&self, file: String, id: u64, cx: &mut Context<Self>) {

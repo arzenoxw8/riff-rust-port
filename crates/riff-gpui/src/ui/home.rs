@@ -4,7 +4,7 @@ use crate::motion::{ease, hover, rise};
 use crate::pictures::{Paint, backdrop, cover};
 use crate::theme::theme;
 use crate::track::{Song, Track, clock};
-use crate::widgets::{Look, button, heading, icon, note};
+use crate::widgets::{light, Aim, here, Look, PHONE, pressed, button, heading, icon, note};
 use crate::{actions, files, net};
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Easing, FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
@@ -62,7 +62,8 @@ impl Tune {
 
     fn touch(self, d: Div) -> Div {
         let (song, at) = (self.song, self.at);
-        d.cursor_pointer().on_mouse_down(MouseButton::Right, move |event, _, cx| {
+        let held = song.clone();
+        d.aim().child(pressed(move |spot, cx| song_menu(&held, &Origin::default(), at, spot, cx))).on_mouse_down(MouseButton::Right, move |event, _, cx| {
             cx.stop_propagation();
             song_menu(&song, &Origin::default(), at, event.position, cx)
         })
@@ -101,7 +102,8 @@ fn wave(part: f32, color: Hsla, width: f32, height: f32) -> Div {
         let pose = |to: f32| Transformation::scale(size(1.0, (still + (to - still) * part) * height / tall));
         let period = Duration::from_millis(1100 + (i * 137 % 700) as u64);
         let beat = TimedTransformation::new(period).from(pose(low)).to(pose(high)).with_easing(Easing::EaseInOut).alternate().with_max_fps(30.0);
-        svg().path(format!("bar/{tall}")).flex_none().w(px(4.0)).h(px(tall)).text_color(color.opacity((0.14 + 0.3 * part) * (0.4 + shape * 0.6))).with_timed_transformation(beat)
+        let bar = svg().path(format!("bar/{tall}")).flex_none().w(px(4.0)).h(px(tall)).text_color(color.opacity((0.14 + 0.3 * part) * (0.4 + shape * 0.6)));
+        if part == 0.0 || light() { bar.with_transformation(pose((low + high) / 2.0)) } else { bar.with_timed_transformation(beat) }
     });
     div().flex().items_center().justify_between().size_full().children(bars)
 }
@@ -118,6 +120,13 @@ impl Home {
         let mut home = Self { core, shelves, mixes: Vec::new(), slides: HashMap::new(), _watch: watch };
         home.load(cx);
         home
+    }
+
+    #[cfg(phone)]
+    pub fn wake(&mut self, cx: &mut Context<Self>) {
+        if self.shelves.iter().all(|s| s.done && s.songs.is_empty()) {
+            self.load(cx);
+        }
     }
 
     fn load(&mut self, cx: &mut Context<Self>) {
@@ -157,7 +166,7 @@ impl Home {
         let step = card.0 + GAP;
         let most = (count as f32 * step - GAP - room).max(0.0);
         let goal = self.slides.get(title).copied().unwrap_or(0.0).clamp(0.0, most);
-        let offset = ease(SharedString::from(format!("{title} slide")), goal, 420, window, cx);
+        let offset = if PHONE { goal } else { ease(SharedString::from(format!("{title} slide")), goal, 420, window, cx) };
         let jump = (room / step).floor().max(1.0) * step;
         let arrow = |name: &'static str, to: f32, off: bool| {
             div()
@@ -170,7 +179,7 @@ impl Home {
                 .bg(t.text.opacity(if off { 0.03 } else { 0.08 }))
                 .child(icon(name, 15.0).text_color(if off { t.faint.opacity(0.5) } else { t.text }))
                 .when(!off, |d| {
-                    d.cursor_pointer().hover(|s| s.bg(t.text.opacity(0.16))).on_click(cx.listener(move |this, _, _, cx| {
+                    d.aim().hover(|s| s.bg(t.text.opacity(0.16))).on_click(cx.listener(move |this, _, _, cx| {
                         this.slides.insert(title, to.clamp(0.0, most));
                         cx.notify();
                     }))
@@ -178,7 +187,7 @@ impl Home {
         };
         let first = ((offset / step).floor().max(0.0)) as usize;
         let last = (((offset + room) / step).ceil() as usize).min(count);
-        let arrows = (most > 0.0).then(|| div().flex().gap(px(6.0)).child(arrow("left", goal - jump, goal <= 0.5)).child(arrow("right", goal + jump, goal >= most - 0.5)));
+        let arrows = (most > 0.0 && !PHONE).then(|| div().flex().gap(px(6.0)).child(arrow("left", goal - jump, goal <= 0.5)).child(arrow("right", goal + jump, goal >= most - 0.5)));
         let cards: Vec<_> = (first..last).map(|i| div().absolute().top_0().left(px(i as f32 * step - offset)).child(draw(i, cx))).collect();
         section(title, page, arrows, cx).child(
             div().id(title).relative().h(px(card.1)).w(px(room)).children(cards).on_scroll(cx.listener(move |this, event: &ScrollEvent, _, cx| {
@@ -237,30 +246,31 @@ impl Home {
         let bare = picture.is_empty();
         hover("wave", move |part, _, _| {
             let left = (room * 0.4).max(400.0);
+            let slim = room < 560.0;
             div()
                 .relative()
                 .flex()
                 .flex_none()
                 .items_center()
                 .w(px(room))
-                .h(px(208.0))
-                .px(px(34.0))
+                .h(px(if slim { 156.0 } else { 208.0 }))
+                .px(px(if slim { 22.0 } else { 34.0 }))
                 .rounded(px(24.0))
                 .overflow_hidden()
-                .cursor_pointer()
+                .aim()
                 .text_color(white())
                 .bg(if bare { t.accent.opacity(0.35) } else { black() })
-                .child(div().absolute().inset_0().opacity(0.85).child(backdrop(picture, room, 208.0, 24.0, Paint::Haze)))
+                .child(div().absolute().inset_0().opacity(0.85).child(backdrop(picture, room, if slim { 156.0 } else { 208.0 }, 24.0, Paint::Haze)))
                 .child(div().absolute().inset_0().rounded(px(24.0)).bg(linear_gradient(90.0, linear_color_stop(black().opacity(0.62), 0.0), linear_color_stop(black().opacity(0.18), 1.0))))
-                .child(div().absolute().top(px(34.0)).bottom(px(34.0)).left(px(left)).right(px(120.0)).child(wave(part, white(), room - left - 120.0, 140.0)))
+                .when(!slim, |d| d.child(div().absolute().top(px(34.0)).bottom(px(34.0)).left(px(left)).right(px(120.0)).child(wave(part, white(), room - left - 120.0, 140.0))))
                 .child(
                     div()
                         .relative()
                         .flex_1()
                         .min_w_0()
                         .child(div().text_size(px(14.0)).font_weight(FontWeight::MEDIUM).text_color(white().opacity(0.72)).child(hello))
-                        .child(heading("My Wave").text_size(px(44.0)).line_height(px(58.0)))
-                        .child(div().text_size(px(15.0)).text_color(white().opacity(0.72)).child("Endless music picked from what you play and like")),
+                        .child(heading("My Wave").text_size(px(if slim { 33.0 } else { 44.0 })).line_height(px(if slim { 44.0 } else { 58.0 })))
+                        .child(div().text_size(px(15.0)).text_color(white().opacity(0.72)).child(if slim { "Endless music picked for you" } else { "Endless music picked from what you play and like" })),
                 )
                 .child(
                     div()
@@ -301,7 +311,7 @@ impl Home {
             }))
         };
         if !store.favorites.is_empty() {
-            tiles.push(list_tile(100, super::sidebar::badge("heart-fill", 48.0, cx), "Liked songs".into(), Page::Favorites, store.favorites.clone()));
+            tiles.push(list_tile(100, super::library::badge("heart-fill", 48.0, cx), "Liked songs".into(), Page::Favorites, store.favorites.clone()));
         }
         for (i, list) in store.playlists.iter().take(3).enumerate() {
             tiles.push(list_tile(101 + i, cover(list.cover(), 48.0).round(9.0).into_any_element(), list.name.clone().into(), Page::Playlist(list.id.clone()), list.tracks.clone()));
@@ -328,7 +338,7 @@ fn section(title: &'static str, page: Option<Page>, right: Option<Div>, cx: &App
             .child(div().flex_1())
             .when_some(page, |d, page| {
                 d.child(
-                    div().id((title, 0usize)).cursor_pointer().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).hover(|s| s.text_color(t.text)).child("Show all").on_click(move |_, _, cx| go(page.clone(), cx)),
+                    div().id((title, 0usize)).aim().text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).hover(|s| s.text_color(t.text)).child("Show all").on_click(move |_, _, cx| go(page.clone(), cx)),
                 )
             })
             .children(right),
@@ -366,7 +376,7 @@ fn quick_tile(id: usize, picture: AnyElement, title: SharedString, detail: Share
                 }))
             })
     });
-    div().id(("quick", id)).cursor_pointer().child(tile).on_click(act).into_any_element()
+    div().id(("quick", id)).aim().child(tile).on_click(act).into_any_element()
 }
 
 fn words(title: SharedString, detail: SharedString, cx: &App) -> Div {
@@ -506,7 +516,7 @@ pub fn card(id: usize, picture: SharedString, title: SharedString, detail: Share
             .child(div().relative().top(px(-3.0 * part)).child(cover(picture, CARD - 20.0).round(if round { CARD } else { 12.0 }).symbol(if round { "person" } else { "note" })))
             .child(words(title, detail, cx).mt(px(10.0)).when(round, |d| d.text_center()))
     });
-    div().id(id).flex_none().cursor_pointer().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
+    div().id(id).flex_none().aim().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
 }
 
 fn mix_card(id: usize, picture: SharedString, title: SharedString, detail: SharedString, page: Page) -> AnyElement {
@@ -520,12 +530,13 @@ fn mix_card(id: usize, picture: SharedString, title: SharedString, detail: Share
             .child(div().relative().rounded(px(14.0)).shadow_lg().child(cover(picture, 196.0).round(14.0)).child(div().absolute().inset_0().rounded(px(14.0)).bg(black().opacity(0.25 * part))))
             .child(words(title, detail, cx).mt(px(10.0)))
     });
-    div().id(("mix", id)).pt(px(10.0)).cursor_pointer().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
+    div().id(("mix", id)).pt(px(10.0)).aim().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
 }
 
 impl Render for Home {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let room = super::shell::room(window, cx) - 56.0;
+        let side = if PHONE { 16.0 } else { 28.0 };
+        let room = super::shell::room(window, cx) - 2.0 * side;
         let t = theme(cx);
         let store = self.core.store.read(cx);
         let known = !store.history.is_empty() || !store.favorites.is_empty();
@@ -544,14 +555,14 @@ impl Render for Home {
                     .rounded(px(20.0))
                     .bg(t.text.opacity(0.06))
                     .child(heading("Welcome to Riff").text_size(px(26.0)))
-                    .child(div().text_color(t.muted).child("Press Ctrl K to search for any song, or bring your music along:"))
+                    .child(div().text_color(t.muted).child(if PHONE { "Search for any song, or bring your music along:" } else { "Press Ctrl K to search for any song, or bring your music along:" }))
                     .child(
                         div()
                             .flex()
                             .flex_wrap()
                             .gap(px(8.0))
                             .child(button("w-link", "Playlist from a link").icon("link").click(|_, _, cx| actions::import_link(cx)))
-                            .child(button("w-files", "Songs on this computer").icon("folder").click(|_, _, cx| files::add_music(true, cx)))
+                            .child(button("w-files", format!("Songs on {}", here())).icon("folder").click(|_, _, cx| files::add_music(true, cx)))
                             .child(button("w-account", "Riff account file").icon("user").click(|_, _, cx| files::import_account(cx)))
                             .child(button("w-done", "Got it").look(Look::Accent).click(move |_, _, cx| {
                                 riff_core::paths::mark_tutorial_done();
@@ -589,7 +600,7 @@ impl Render for Home {
                 .flex()
                 .flex_col()
                 .gap(px(34.0))
-                .px(px(28.0))
+                .px(px(side))
                 .pt(px(14.0))
                 .pb(px(34.0))
                 .children(parts.into_iter().enumerate().map(|(i, part)| rise(("part", i), i, part))),

@@ -874,12 +874,14 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
             start
         } else if known_source {
             source.as_str()
+        } else if youtube::refusing() {
+            "soundcloud"
         } else {
             "ytmusic"
         };
         let first = SOURCES.iter().position(|s| *s == start).unwrap_or(0);
         let target = [&job.title, &fallback].into_iter().find(|s| !s.is_empty()).unwrap_or(&queries[0]).clone();
-        let max = if job.need_auth { 1 } else { 3 };
+        let max = if job.need_auth || youtube::refusing() { 1 } else { 3 };
         let mut rest: Vec<(f64, Value, &str)> = Vec::new();
         for offset in 0..SOURCES.len() {
             let tier = SOURCES[(first + offset) % SOURCES.len()];
@@ -908,6 +910,7 @@ async fn resolve(q: &Query, timeout: u64) -> Reply {
         (true, true) => "SoundCloud only has a copy-protected version, and YouTube is refusing searches right now",
         (true, false) => "only a copy-protected version was found",
         (false, true) => "YouTube is refusing searches right now, try again later",
+        _ if youtube::refusing() => "YouTube refused this song and no other source has it, try again later",
         _ => "the right version of this song was not found",
     };
     Reply::json(

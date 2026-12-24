@@ -15,6 +15,7 @@ use std::path::Path;
 use std::sync::LazyLock;
 
 static DEAD_HOSTS: LazyLock<Cache<()>> = LazyLock::new(|| Cache::new(500));
+static GONE: LazyLock<Cache<()>> = LazyLock::new(|| Cache::new(2000));
 
 fn done() -> Reply {
     Reply::ok(json!({ "success": true }))
@@ -300,20 +301,20 @@ pub async fn image(q: &Query) -> Reply {
     let path = THUMBNAILS_DIR.join(format!("proxy-{}.img", sha1_hex(target)));
     let host = url::Url::parse(target).ok().and_then(|u| u.host_str().map(String::from)).unwrap_or_default();
     let mut image = tokio::fs::read(&path).await.ok();
-    if image.is_none() && !DEAD_HOSTS.has(&host) {
+    if image.is_none() && !DEAD_HOSTS.has(&host) && !GONE.has(target) {
         let ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36";
-        let res = Request::get(target).ua(ua).timeout(6000).send().await.ok().filter(|r| r.ok());
-        let data = match res {
-            Some(res) => res.limited(32 * 1024 * 1024).await.ok().filter(|b| b.len() >= 500),
-            None => None,
-        };
-        match &data {
-            Some(bytes) => {
-                let _ = tokio::fs::write(&path, bytes).await;
+        let res = Request::get(target).ua(ua).timeout(6000).send().await;
+        match res {
+            Ok(res) if res.ok() => {
+                image = res.limited(32 * 1024 * 1024).await.ok().filter(|b| b.len() >= 500);
+                if let Some(bytes) = &image {
+                    let _ = tokio::fs::write(&path, bytes).await;
+                }
             }
-            None => DEAD_HOSTS.set_for(host, (), 600_000),
+            Ok(res) if matches!(res.status(), 400..=428) => GONE.set_for(target, (), 600_000),
+            Ok(_) => {}
+            Err(_) => DEAD_HOSTS.set_for(host, (), 3_000),
         }
-        image = data;
     }
     let (artist, title) = (q.get("artist"), q.get("title"));
     if image.is_none() && !artist.is_empty() && !title.is_empty() {
@@ -326,5 +327,34 @@ pub async fn image(q: &Query) -> Reply {
             Reply::new(200, covers::content_type(&bytes), bytes).header("Cache-Control", "public, max-age=31536000")
         }
         None => Reply::empty(302).header("Location", target),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[tokio::test]
+    async fn one_missing_cover_does_not_hide_the_others() {
+        let site = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let home = format!("http://{}", site.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut guest, _)) = site.accept().await {
+                let mut asked = [0; 1024];
+                let count = guest.read(&mut asked).await.unwrap_or(0);
+                let good = asked[..count].starts_with(b"GET /good");
+                let head = if good { "200 OK" } else { "404 Not Found" };
+                let body = if good { vec![7u8; 900] } else { Vec::new() };
+                let _ = guest.write_all(format!("HTTP/1.1 {head}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len()).as_bytes()).await;
+                let _ = guest.write_all(&body).await;
+            }
+        });
+        let ask = |name: &str| Query::parse(&format!("url={}", encode_component(&format!("{home}/{name}"))));
+        assert_eq!(image(&ask("missing")).await.status, 302);
+        assert!(GONE.has(&format!("{home}/missing")));
+        let good = image(&ask("good")).await.status;
+        let _ = fs::remove_file(THUMBNAILS_DIR.join(format!("proxy-{}.img", sha1_hex(&format!("{home}/good")))));
+        assert_eq!(good, 200);
     }
 }

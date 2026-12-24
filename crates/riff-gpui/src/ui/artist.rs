@@ -4,9 +4,9 @@ use super::{Core, Page, core, play};
 use crate::net;
 use crate::theme::theme;
 use crate::track::{Song, Track, grouped};
-use crate::widgets::{Look, button, heading, icon, note, play_button, spinner};
+use crate::widgets::{PHONE, Look, button, cap, heading, icon, note, play_button, spinner};
 use gpui::{
-    Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
+    Context, InteractiveElement, ScrollHandle, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px,
 };
 use serde_json::Value;
@@ -19,6 +19,7 @@ pub struct ArtistPage {
     songs: Vec<Song>,
     similar: Vec<Value>,
     every: bool,
+    scroll: ScrollHandle,
     _watch: Vec<Subscription>,
 }
 
@@ -45,13 +46,14 @@ impl ArtistPage {
             });
         })
         .detach();
-        Self { core, name, data: None, songs: Vec::new(), similar: Vec::new(), every: false, _watch: watch }
+        Self { core, name, data: None, songs: Vec::new(), similar: Vec::new(), every: false, scroll: ScrollHandle::new(), _watch: watch }
     }
 }
 
 impl Render for ArtistPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let side = if PHONE { 16.0 } else { 28.0 };
         let width = f32::from(window.viewport_size().width);
         let Some(data) = &self.data else {
             return div().size_full().flex().items_center().justify_center().child(spinner(28.0, t.muted)).into_any_element();
@@ -62,25 +64,27 @@ impl Render for ArtistPage {
         let shown = if self.every { self.songs.len() } else { self.songs.len().min(5) };
         let songs = self.songs.clone();
         let run: Rc<dyn Fn(usize, &mut Window, &mut gpui::App)> = Rc::new(move |i, _, cx| play(songs.clone(), i, "artist", cx));
-        let columns = Columns { number: true, album: false, plays: width > 900.0, date: false };
+        let columns = Columns { number: !PHONE, album: false, plays: width > 900.0, date: false };
         let albums = data["albums"].as_array().cloned().unwrap_or_default();
         let none = self.songs.is_empty();
         let followed = self.core.store.read(cx).is_followed(&self.name);
-        div()
+        let past = PHONE && f32::from(self.scroll.offset().y) < -230.0;
+        let page = div()
             .id("artist-page")
             .size_full()
             .overflow_y_scroll()
+            .track_scroll(&self.scroll)
             .child(
                 div()
                     .relative()
                     .h(px(360.0))
                     .child(super::banners::hero(banner, super::shell::room(window, cx), 360.0))
-                    .child(div().absolute().inset_0().bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(t.window.opacity(0.0), 0.3), gpui::linear_color_stop(t.window.opacity(0.62), 0.8))))
+                    .child(div().absolute().inset_0().bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(t.window.opacity(0.0), 0.3), gpui::linear_color_stop(t.window.opacity(if PHONE { 0.0 } else { 0.62 }), 0.8))))
                     .child(
                         div()
                             .absolute()
-                            .left(px(28.0))
-                            .right(px(28.0))
+                            .left(px(side))
+                            .right(px(side))
                             .bottom(px(14.0))
                             .flex()
                             .flex_col()
@@ -90,7 +94,7 @@ impl Render for ArtistPage {
                                     .flex()
                                     .items_center()
                                     .gap(px(10.0))
-                                    .child(heading(self.name.clone()).truncate().text_size(px(58.0)).line_height(px(76.0)))
+                                    .child(heading(self.name.clone()).truncate().text_size(px(if PHONE { 36.0 } else { 58.0 })).line_height(px(if PHONE { 48.0 } else { 76.0 })))
                                     .when(data["isVerified"] == true, |d| d.child(icon("verified", 20.0).text_color(t.accent))),
                             )
                             .child(div().text_color(t.muted).child(fans.unwrap_or_default()))
@@ -123,7 +127,7 @@ impl Render for ArtistPage {
                     .flex()
                     .flex_col()
                     .gap(px(18.0))
-                    .p(px(28.0))
+                    .p(px(side))
                     .when(none, |d| d.child(note("user", "No songs found", "Riff couldn't find songs for this artist.", cx)))
                     .when(!none, |d| {
                         d.child(
@@ -154,7 +158,7 @@ impl Render for ArtistPage {
                     .when(!text("bio").is_empty(), |d| {
                         d.child(heading("About").text_size(px(21.0))).child(div().max_w(px(760.0)).text_color(t.muted).line_height(px(22.0)).child(text("bio")))
                     }),
-            )
-            .into_any_element()
+            );
+        div().relative().size_full().child(page).when(past, |d| d.child(cap(self.name.clone(), window, cx))).into_any_element()
     }
 }

@@ -1,5 +1,5 @@
 use gpui::{Animation, AnimationExt, AnyElement, App, ClickEvent, Div, ElementId, InteractiveElement, IntoElement, ParentElement, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px};
-use crate::widgets::tip;
+use crate::widgets::{PHONE, light, tip};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -11,8 +11,8 @@ struct Glide {
 
 pub fn beat() -> Duration {
     static START: LazyLock<Instant> = LazyLock::new(Instant::now);
-    const STEP: u128 = 1_000_000_000 / 30;
-    Duration::from_nanos((STEP - START.elapsed().as_nanos() % STEP) as u64)
+    let step = 1_000_000_000 / if light() { 12 } else if PHONE { 24 } else { 30 };
+    Duration::from_nanos((step - START.elapsed().as_nanos() % step) as u64)
 }
 
 pub fn smooth(part: f32) -> f32 {
@@ -20,6 +20,9 @@ pub fn smooth(part: f32) -> f32 {
 }
 
 pub fn ease(key: impl Into<ElementId>, to: f32, millis: u64, window: &mut Window, cx: &mut App) -> f32 {
+    if light() {
+        return to;
+    }
     let state = window.use_keyed_state(key, cx, |_, _| Glide { from: to, to, since: Instant::now() });
     let length = millis as f32 / 1000.0;
     let glide = state.read(cx);
@@ -37,6 +40,9 @@ pub fn ease(key: impl Into<ElementId>, to: f32, millis: u64, window: &mut Window
 }
 
 pub fn rise(id: impl Into<ElementId>, order: usize, child: impl IntoElement) -> AnyElement {
+    if light() {
+        return child.into_any_element();
+    }
     let wait = (order.min(8) * 45) as f32;
     let whole = wait + 340.0;
     div()

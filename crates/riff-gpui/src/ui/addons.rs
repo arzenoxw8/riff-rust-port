@@ -3,7 +3,7 @@ use super::{ask_sure, toast};
 use crate::files;
 use crate::plugins::{self, Plugins};
 use crate::theme::theme;
-use crate::widgets::{Look, Slide, Slider, button, icon, icon_button, note, switch};
+use crate::widgets::{Aim, Look, PHONE, Slide, Slider, button, icon, icon_button, note, switch};
 use gpui::{
     AnyElement, App, AppContext, Context, Div, Entity, EventEmitter, ExternalPaths, FontWeight, Hsla, InteractiveElement, IntoElement, ParentElement, Render,
     SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px, rgb,
@@ -290,13 +290,13 @@ impl Addons {
             .border_dashed()
             .border_color(t.text.opacity(0.22))
             .bg(t.text.opacity(0.02))
-            .cursor_pointer()
+            .aim()
             .hover(|s| s.bg(t.text.opacity(0.045)))
             .drag_over::<ExternalPaths>(move |s, _, _, _| s.border_color(t.accent).bg(t.accent.opacity(0.12)))
             .on_click(cx.listener(|this, _, _, cx| this.pick("Convert plugins", cx)))
             .child(tile("nav-convert", t.accent))
-            .child(div().mt(px(4.0)).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child("Drop a .js plugin here"))
-            .child(div().text_size(px(13.5)).text_color(t.muted).child("or click to choose a file"))
+            .child(div().mt(px(4.0)).text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(if PHONE { "Choose a .js plugin" } else { "Drop a .js plugin here" }))
+            .child(div().text_size(px(13.5)).text_color(t.muted).child(if PHONE { "Tap to open your files" } else { "or click to choose a file" }))
     }
 
     fn result(&self, at: usize, item: &Item, cx: &mut Context<Self>) -> Div {
@@ -316,8 +316,9 @@ impl Addons {
             .flex()
             .items_center()
             .gap(px(13.0))
+            .when(PHONE, |d| d.flex_wrap())
             .child(tile("nav-plugins", if report.plugin.is_some() { t.accent } else { t.muted }))
-            .child(div().flex().flex_col().flex_1().min_w_0().child(title(&name, cx)).child(div().text_size(px(13.0)).text_color(color).child(state)))
+            .child(div().flex().flex_col().flex_1().min_w(px(if PHONE { 230.0 } else { 0.0 })).child(title(&name, cx)).child(div().text_size(px(13.0)).text_color(color).child(state)))
             .when(item.waits(), |d| {
                 d.child(button(("convert-font", at), "Download font").look(Look::Accent).off(item.loading).click(cx.listener(move |this, _, _, cx| this.fetch(at, cx))))
             })
@@ -415,7 +416,7 @@ impl Addons {
                 this.plugins.update(cx, |p, cx| p.reload(cx));
                 toast("Plugins reloaded", cx);
             })))
-            .child(button("plugin-folder", "Open folder").click(|_, _, cx| cx.open_with_system(&riff_core::plugins::dir())))
+            .when(!PHONE, |d| d.child(button("plugin-folder", "Open folder").click(|_, _, cx| cx.open_with_system(&riff_core::plugins::dir()))))
             .child(button("plugin-add", "Add").look(Look::Accent).click(cx.listener(|this, _, _, cx| this.pick("Add plugins", cx))));
         let convert = if waiting.is_empty() {
             row("Have an old .js plugin?", "The converter turns it into a .rrpl file for this Riff", cx)
@@ -428,7 +429,7 @@ impl Addons {
         };
         let mut yours = group("Your plugins");
         if list.is_empty() && broken.is_empty() {
-            yours = yours.child(note("nav-plugins", "No plugins yet", "Drop a .rrpl file here, or convert a .js plugin from the old Riff.", cx));
+            yours = yours.child(note("nav-plugins", "No plugins yet", if PHONE { "Add a .rrpl file, or convert a .js plugin from the old Riff." } else { "Drop a .rrpl file here, or convert a .js plugin from the old Riff." }, cx));
         }
         let cards: Vec<Div> = list.iter().enumerate().map(|(i, plugin)| self.entry(i, plugin, cx)).collect();
         let broken = broken.into_iter().enumerate().map(|(i, (file, problem))| {

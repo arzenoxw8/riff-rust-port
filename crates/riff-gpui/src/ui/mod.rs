@@ -76,6 +76,10 @@ pub fn go(page: Page, cx: &mut App) {
     shell(cx, |s, cx| s.go(page, cx));
 }
 
+pub fn leave_settings(cx: &mut App) {
+    shell(cx, |s, cx| s.shut_settings(cx));
+}
+
 pub fn toast(text: impl Into<SharedString>, cx: &mut App) {
     let text = text.into();
     shell(cx, |s, cx| s.toast(text, cx));

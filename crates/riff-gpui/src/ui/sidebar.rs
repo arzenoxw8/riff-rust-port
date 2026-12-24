@@ -1,5 +1,5 @@
 use super::drawer::Kind;
-use super::library::{count, new_playlist};
+use super::library::{badge, count, new_playlist};
 use super::{Core, Page, core, go, open_menu};
 use crate::input::{TextInput, Typed};
 use crate::pictures::cover;
@@ -57,20 +57,6 @@ fn entry(id: usize, picture: AnyElement, title: SharedString, detail: SharedStri
                     .child(div().truncate().child(detail)),
             ),
         )
-}
-
-pub fn badge(symbol: &'static str, size: f32, cx: &App) -> AnyElement {
-    let t = theme(cx);
-    div()
-        .flex()
-        .flex_none()
-        .items_center()
-        .justify_center()
-        .size(px(size))
-        .rounded(px((size * 0.21).min(18.0)))
-        .bg(t.raised.blend(t.accent.opacity(0.24)))
-        .child(icon(symbol, size * 0.44).text_color(t.text))
-        .into_any_element()
 }
 
 impl Sidebar {

@@ -60,6 +60,46 @@ fn forget_index() {
     *lock(&INDEX) = None;
 }
 
+pub fn join_segments(parts: &[Vec<u8>]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(parts.iter().map(Vec::len).sum());
+    for part in parts {
+        if !matches!(part.get(4..8), Some(b"ftyp" | b"styp" | b"sidx" | b"moof")) {
+            out.extend_from_slice(part);
+            continue;
+        }
+        let mut rest = part.as_slice();
+        while let (Some(size), Some(kind)) = (rest.first_chunk::<4>(), rest.get(4..8)) {
+            let size = match u32::from_be_bytes(*size) as usize {
+                1 => rest.get(8..16).and_then(|n| n.try_into().ok()).map_or(rest.len(), |n| u64::from_be_bytes(n) as usize),
+                n => n,
+            };
+            let size = if size < 8 { rest.len() } else { size.min(rest.len()) };
+            if kind != b"styp" && kind != b"sidx" {
+                out.extend_from_slice(&rest[..size]);
+            }
+            rest = &rest[size..];
+        }
+        out.extend_from_slice(rest);
+    }
+    out
+}
+
+pub fn keep(title: &str, artist: &str, ext: &str, bytes: &[u8]) -> std::io::Result<()> {
+    let target = dir().join(format!("{}.{ext}", base_name(title, artist)));
+    let part = target.with_extension("part");
+    fs::write(&part, bytes)?;
+    fs::rename(part, target)?;
+    forget_index();
+    Ok(())
+}
+
+pub fn discard(title: &str, artist: &str) -> std::io::Result<()> {
+    forget_index();
+    let result = find(title, artist).map_or(Ok(()), |name| fs::remove_file(dir().join(name)));
+    forget_index();
+    result
+}
+
 pub fn find(title: &str, artist: &str) -> Option<String> {
     if title.is_empty() && artist.is_empty() {
         return None;
@@ -486,6 +526,18 @@ async fn receive_and_encode(req: &mut Req) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn joined_segments_lose_their_own_lengths() {
+        let atom = |kind: &[u8; 4], body: &[u8]| [&(body.len() as u32 + 8).to_be_bytes()[..], kind, body].concat();
+        let head = [atom(b"ftyp", b"iso6"), atom(b"moov", b"..")].concat();
+        let piece = |n: u8| [atom(b"styp", b"msdh"), atom(b"sidx", b"10s"), atom(b"moof", &[n]), atom(b"mdat", &[n, n])].concat();
+        let kept = |n: u8| [atom(b"moof", &[n]), atom(b"mdat", &[n, n])].concat();
+        assert_eq!(join_segments(&[head.clone(), piece(1), piece(2)]), [head, kept(1), kept(2)].concat());
+        assert_eq!(join_segments(&[b"ID3 sound one".to_vec(), b"more".to_vec()]), b"ID3 sound onemore");
+        let cut = [&99u32.to_be_bytes()[..], b"moof", b"short"].concat();
+        assert_eq!(join_segments(std::slice::from_ref(&cut)), cut);
+    }
 
     #[test]
     fn names_are_safe() {

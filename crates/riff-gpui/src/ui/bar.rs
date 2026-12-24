@@ -1,17 +1,17 @@
 use super::rows::{Origin, artist_links, like, song_menu};
 use super::side::Mode;
-use super::{Core, Ui, core, open_menu};
+use super::{Core, Ui, core};
 use crate::motion::hover;
 use crate::pictures::{Paint, backdrop, cover};
-use crate::player::{Repeat, Said, Sleep};
+use crate::player::{Repeat, Said};
 use crate::theme::theme;
 use crate::track::clock;
-use crate::widgets::{Slide, Slider, choice, icon, icon_button, play_button};
+use crate::widgets::{Slide, Slider, icon, icon_button, play_button};
 use gpui::{
-    App, AppContext, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement, Pixels, Point, Render, StatefulInteractiveElement,
+    App, AppContext, ClickEvent, Context, Entity, FontWeight, IntoElement, ParentElement, Render, StatefulInteractiveElement,
     Styled, Subscription, Window, div, prelude::FluentBuilder, px,
 };
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub struct Bar {
     core: Core,
@@ -194,26 +194,4 @@ impl Render for Bar {
             .child(controls.relative())
             .child(tools.relative())
     }
-}
-
-pub fn sleep_menu(at: Point<Pixels>, cx: &mut App) {
-    let set = |sleep: fn() -> Option<Sleep>| move |_: &mut Window, cx: &mut App| core(cx).player.update(cx, |p, cx| p.sleep_in(sleep(), cx));
-    fn after(minutes: u64) -> Option<Sleep> {
-        Some(Sleep::At(Instant::now() + Duration::from_secs(minutes * 60)))
-    }
-    let mut choices = vec![
-        choice("clock", "15 minutes", set(|| after(15))),
-        choice("clock", "30 minutes", set(|| after(30))),
-        choice("clock", "45 minutes", set(|| after(45))),
-        choice("clock", "60 minutes", set(|| after(60))),
-        choice("clock", "90 minutes", set(|| after(90))),
-        choice("note", "When this song ends", set(|| Some(Sleep::SongEnd))),
-    ];
-    if let Some(Sleep::At(end)) = core(cx).player.read(cx).sleep {
-        choices.push(choice("plus", "Add 5 minutes", move |_, cx| core(cx).player.update(cx, |p, cx| p.sleep_in(Some(Sleep::At(end + Duration::from_secs(300))), cx))));
-    }
-    if let Some(label) = core(cx).player.read(cx).sleep_label() {
-        choices.push(choice("close", format!("Turn off ({label})"), set(|| None)));
-    }
-    open_menu(at, choices, cx);
 }

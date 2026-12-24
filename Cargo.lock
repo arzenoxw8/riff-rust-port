@@ -5226,7 +5226,7 @@ dependencies = [
 
 [[package]]
 name = "riff-core"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
@@ -5262,7 +5262,7 @@ dependencies = [
 
 [[package]]
 name = "riff-gpui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "ash",
  "base64 0.23.1",

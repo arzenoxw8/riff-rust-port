@@ -132,6 +132,7 @@ pub struct Compressor {
     release: f32,
     makeup: f32,
     reduction: f32,
+    gain: f32,
     delay: Vec<Frame>,
     at: usize,
 }
@@ -147,6 +148,7 @@ impl Compressor {
             release: coefficient(release),
             makeup: 1.0,
             reduction: 0.0,
+            gain: 1.0,
             delay: vec![[0.0; 2]; (rate * 0.006) as usize],
             at: 0,
         };
@@ -171,15 +173,24 @@ impl Compressor {
     }
 
     pub fn run(&mut self, block: &mut [Frame]) {
-        for frame in block {
-            let peak = frame[0].abs().max(frame[1].abs());
+        for part in block.chunks_mut(4) {
+            let peak = part.iter().flatten().fold(0.0f32, |top, x| top.max(x.abs()));
             let wanted = if peak > 1e-5 { self.over(20.0 * peak.log10()) } else { 0.0 };
             let c = if wanted > self.reduction { self.attack } else { self.release };
-            self.reduction = wanted + (self.reduction - wanted) * c;
-            let gain = if self.reduction > 1e-4 { db(-self.reduction) } else { 1.0 } * self.makeup;
-            let late = std::mem::replace(&mut self.delay[self.at], *frame);
-            self.at = (self.at + 1) % self.delay.len();
-            *frame = [late[0] * gain, late[1] * gain];
+            self.reduction = wanted + (self.reduction - wanted) * c.powi(part.len() as i32);
+            let goal = if self.reduction > 1e-4 { db(-self.reduction) } else { 1.0 };
+            let step = (goal - self.gain) / part.len() as f32;
+            for frame in part {
+                self.gain += step;
+                let gain = self.gain * self.makeup;
+                let late = std::mem::replace(&mut self.delay[self.at], *frame);
+                self.at += 1;
+                if self.at == self.delay.len() {
+                    self.at = 0;
+                }
+                *frame = [late[0] * gain, late[1] * gain];
+            }
+            self.gain = goal;
         }
     }
 }
@@ -509,6 +520,25 @@ mod tests {
 
     fn tone(frequency: f32, frames: usize) -> Vec<Frame> {
         (0..frames).map(|i| [(2.0 * PI * frequency * i as f32 / RATE).sin() * 0.5; 2]).collect()
+    }
+
+    #[test]
+    fn the_quick_compressor_sounds_like_the_exact_one() {
+        for (threshold, knee, ratio, attack, release) in [(-12.0, 10.0, 1.5, 0.01, 0.1), (-1.0, 0.0, 20.0, 0.005, 0.05), (-2.0, 0.0, 20.0, 0.003, 0.1)] {
+            let input: Vec<Frame> = (0..48000)
+                .map(|i| {
+                    let swell = 0.3 + 0.9 * (2.0 * PI * 3.0 * i as f32 / RATE).sin().max(0.0);
+                    [(2.0 * PI * 220.0 * i as f32 / RATE).sin() * swell, (2.0 * PI * 1500.0 * i as f32 / RATE).sin() * swell * 0.5]
+                })
+                .collect();
+            let (mut quick, mut exact) = (input.clone(), input);
+            Compressor::new(threshold, knee, ratio, attack, release, RATE).run(&mut quick);
+            let mut single = Compressor::new(threshold, knee, ratio, attack, release, RATE);
+            exact.chunks_mut(1).for_each(|frame| single.run(frame));
+            let gap: Vec<Frame> = quick.iter().zip(&exact).map(|(a, b)| [a[0] - b[0]; 2]).collect();
+            let apart = 20.0 * (level(&gap) / level(&exact)).log10();
+            assert!(apart < -40.0, "{apart} dB at ratio {ratio}");
+        }
     }
 
     fn level(frames: &[Frame]) -> f32 {

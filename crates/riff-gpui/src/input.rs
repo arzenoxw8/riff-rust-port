@@ -1,5 +1,6 @@
 use crate::theme::theme;
-use gpui::{
+use crate::widgets::PHONE;
+use gpui::{prelude::FluentBuilder, 
     App, Bounds, ClipboardItem, Context, CursorStyle, Element, ElementId, ElementInputHandler, Entity, EntityInputHandler,
     EventEmitter, FocusHandle, Focusable, GlobalElementId, InteractiveElement, IntoElement, KeyBinding, LayoutId, MouseButton,
     MouseDownEvent, MouseMoveEvent, MouseUpEvent, PaintQuad, ParentElement, Pixels, Point, Render, ShapedLine, SharedString,
@@ -370,6 +371,16 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if PHONE && new_text.contains('\n') {
+            let rest = new_text.replace('\n', "");
+            if !rest.is_empty() || range_utf16.is_some() {
+                self.replace_text_in_range(range_utf16, &rest, window, cx);
+            }
+            self.marked_range.take();
+            window.blur(cx);
+            cx.emit(Typed::Submitted);
+            return;
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -395,6 +406,9 @@ impl EntityInputHandler for TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if PHONE && new_text.contains('\n') {
+            return self.replace_text_in_range(range_utf16, new_text, window, cx);
+        }
         let range = range_utf16
             .as_ref()
             .map(|range_utf16| self.range_from_utf16(range_utf16))
@@ -679,6 +693,13 @@ impl Render for TextInput {
             .on_mouse_move(cx.listener(Self::on_mouse_move))
             .w_full()
             .overflow_hidden()
+            .map(|d| {
+                #[cfg(phone)]
+                if crate::widgets::tv() {
+                    return d.child(crate::remote::spot());
+                }
+                d
+            })
             .child(TextElement { input: cx.entity() })
     }
 }

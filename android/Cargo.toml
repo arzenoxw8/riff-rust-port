@@ -1,0 +1,45 @@
+[workspace]
+
+[package]
+name = "riff-android"
+version = "1.1.0"
+edition = "2024"
+license = "AGPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["rlib"]
+
+[dependencies]
+gpui = { version = "=0.3.0", default-features = false }
+riff-core = { path = "../crates/riff-core" }
+serde_json = { version = "1", features = ["preserve_order"] }
+cpal = "0.18"
+symphonia = { version = "0.6", default-features = false, features = ["aac", "adpcm", "alac", "flac", "mp3", "pcm", "vorbis", "isomp4", "mkv", "ogg", "wav", "aiff", "id3v1", "id3v2", "opt-simd"] }
+symphonia-opus = "0.1"
+rustfft = "6"
+tokio = { version = "1", features = ["rt-multi-thread", "sync", "time", "macros"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif"] }
+smallvec = "1"
+bytes = "1"
+log = "0.4"
+unicode-segmentation = "1"
+base64 = "0.23"
+minisign-verify = "0.3"
+tempfile = "3"
+rquickjs = { version = "0.15", default-features = false, features = ["std", "bindgen"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+gpui-mobile = { git = "https://github.com/itsbalamurali/gpui-mobile", rev = "a6d4262", default-features = false }
+android-activity = { version = "0.6.1", features = ["native-activity"] }
+android_logger = "0.15"
+jni = "0.22"
+
+[target.'cfg(not(target_os = "android"))'.dev-dependencies]
+gpui_platform = { version = "0.3", features = ["wayland", "x11"] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true

@@ -1,5 +1,6 @@
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo::rustc-check-cfg=cfg(phone)");
     if std::env::var("CARGO_CFG_WINDOWS").is_err() {
         return;
     }

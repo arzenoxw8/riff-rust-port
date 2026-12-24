@@ -199,7 +199,7 @@ pub fn breakdown() -> Value {
     })
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "android"))]
 fn disk(dir: &Path) -> (u64, u64) {
     use std::os::unix::ffi::OsStrExt;
     let Ok(path) = std::ffi::CString::new(dir.as_os_str().as_bytes()) else { return (0, 0) };
@@ -221,7 +221,7 @@ fn disk(dir: &Path) -> (u64, u64) {
     if ok == 0 { (0, 0) } else { (total, free) }
 }
 
-#[cfg(not(any(windows, target_os = "linux")))]
+#[cfg(not(any(windows, target_os = "linux", target_os = "android")))]
 fn disk(_: &Path) -> (u64, u64) {
     (0, 0)
 }

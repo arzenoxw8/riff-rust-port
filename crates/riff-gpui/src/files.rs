@@ -16,6 +16,29 @@ pub fn pick(folders: bool, multiple: bool, prompt: &'static str, cx: &mut App, d
     .detach();
 }
 
+#[cfg(phone)]
+fn save(name: &'static str, bytes: Vec<u8>, cx: &mut App) {
+    let text = match crate::system::save(name, &bytes) {
+        Ok(()) => format!("Saved to Download/{name}"),
+        Err(problem) => format!("Could not save the file: {problem}"),
+    };
+    toast(text, cx);
+}
+
+fn lasting(path: &Path) -> PathBuf {
+    if !cfg!(phone) {
+        return path.into();
+    }
+    let dir = paths::DATA_DIR.join("pictures");
+    let name = path.extension().map_or_else(|| crate::store::unique("pic"), |ext| format!("{}.{}", crate::store::unique("pic"), ext.to_string_lossy()));
+    let kept = dir.join(name);
+    match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(path, &kept)) {
+        Ok(_) => kept,
+        Err(_) => path.into(),
+    }
+}
+
+#[cfg(not(phone))]
 fn save(name: &'static str, bytes: Vec<u8>, cx: &mut App) {
     let asked = cx.prompt_for_new_path(&paths::home(), Some(name));
     cx.spawn(async move |cx| {
@@ -32,6 +55,25 @@ fn save(name: &'static str, bytes: Vec<u8>, cx: &mut App) {
     .detach();
 }
 
+#[cfg(phone)]
+pub fn add_music(_: bool, cx: &mut App) {
+    if !crate::system::may_read_music() {
+        return;
+    }
+    toast(format!("Reading the music on {}…", crate::widgets::here()), cx);
+    cx.spawn(async move |cx| {
+        let found = cx.background_executor().spawn(async { crate::system::phone_music() }).await;
+        let found = Track::list(&found);
+        cx.update(|cx| {
+            let added = core(cx).store.update(cx, |s, cx| s.add_local(found, cx));
+            crate::ui::shell(cx, |s, cx| s.renew(cx));
+            toast(if added == 0 { "No new songs were found".into() } else { format!("Added {added} songs to My files") }, cx);
+        });
+    })
+    .detach();
+}
+
+#[cfg(not(phone))]
 pub fn add_music(folders: bool, cx: &mut App) {
     let prompt = if folders { "Add folder" } else { "Add files" };
     pick(folders, true, prompt, cx, move |picked, cx| {
@@ -124,7 +166,7 @@ pub fn choose_avatar(cx: &mut App) {
     pick(false, false, "Choose a picture", cx, |picked, cx| {
         let path = &picked[0];
         match image::image_dimensions(path) {
-            Ok(_) => set_avatar(&format!("file://{}", path.display()), cx),
+            Ok(_) => set_avatar(&format!("file://{}", lasting(path).display()), cx),
             Err(_) => toast("That file is not a picture Riff can show. Try a JPG, PNG, WebP or GIF.", cx),
         }
     });
@@ -136,7 +178,7 @@ pub fn choose_backdrop(key: &'static str, cx: &mut App) {
         if image::image_dimensions(path).is_err() {
             return toast("Riff can show JPG, PNG, WebP and GIF pictures here, but not videos.", cx);
         }
-        let url = format!("file://{}", path.display());
+        let url = format!("file://{}", lasting(path).display());
         core(cx).store.update(cx, |s, cx| {
             s.set(key, url, cx);
             let (switch, on) = if key == "riff_bg_url" { ("riff_adv_cover_bg", false) } else { ("riff_adv_banners", true) };

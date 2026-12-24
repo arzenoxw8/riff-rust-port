@@ -39,3 +39,6 @@ windows-sys = { version = "0.61", features = ["Win32_System_ProcessStatus", "Win
 [target."cfg(target_os = \"linux\")".dependencies]
 libc = "0.2"
 rusqlite = { version = "0.37", features = ["bundled"] }
+
+[target.'cfg(target_os = "android")'.dependencies]
+libc = "0.2"

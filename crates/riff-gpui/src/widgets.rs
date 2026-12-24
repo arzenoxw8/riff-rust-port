@@ -1,11 +1,100 @@
 use crate::theme::theme;
 use gpui::{TimedTransformation, Transformation, 
     Anchor, Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, ElementId, Empty, EntityId, EventEmitter,
-    FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce,
+    DispatchPhase, FontWeight, HitboxBehavior, Hsla, InteractiveElement, LongPressEvent, TouchDragEvent, TouchPhase, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, Window, canvas, div, prelude::FluentBuilder, px, relative, svg,
 };
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
+
+pub const PHONE: bool = cfg!(phone);
+
+#[cfg(phone)]
+pub use crate::remote::on as tv;
+
+#[cfg(not(phone))]
+pub const fn tv() -> bool {
+    false
+}
+
+static LIGHT: AtomicBool = AtomicBool::new(false);
+
+pub fn light() -> bool {
+    LIGHT.load(Ordering::Relaxed)
+}
+
+pub fn set_light(on: bool) {
+    LIGHT.store(on, Ordering::Relaxed);
+}
+
+pub fn here() -> &'static str {
+    if tv() {
+        "this TV"
+    } else if PHONE {
+        "this phone"
+    } else {
+        "this computer"
+    }
+}
+
+pub fn here_first() -> String {
+    here().replacen('t', "T", 1)
+}
+
+pub trait Aim: Styled + ParentElement + Sized {
+    fn aim(self) -> Self {
+        let d = self.cursor_pointer();
+        #[cfg(phone)]
+        if tv() {
+            return d.child(crate::remote::spot());
+        }
+        d
+    }
+}
+
+impl<T: Styled + ParentElement> Aim for T {}
+
+pub fn touched(near: impl Fn(Point<Pixels>, Bounds<Pixels>) -> bool + 'static, moved: impl Fn(Point<Pixels>, bool, &mut App) + 'static) -> impl IntoElement {
+    canvas(
+        |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
+        move |area, hitbox, window, _| {
+            window.on_mouse_event(move |event: &TouchDragEvent, phase, window, cx| {
+                if phase != DispatchPhase::Bubble || !area.contains(&event.start_position) || !near(event.start_position, area) {
+                    return;
+                }
+                if event.phase == TouchPhase::Started {
+                    if !hitbox.is_hovered(window) {
+                        return;
+                    }
+                    window.prevent_default();
+                    cx.stop_propagation();
+                }
+                moved(event.position, matches!(event.phase, TouchPhase::Ended | TouchPhase::Cancelled), cx);
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+pub fn pressed(run: impl Fn(Point<Pixels>, &mut App) + 'static) -> impl IntoElement {
+    canvas(
+        |area, window, _| window.insert_hitbox(area, HitboxBehavior::Normal),
+        move |area, hitbox, window, _| {
+            window.on_mouse_event(move |event: &LongPressEvent, phase, window, cx| {
+                let at = event.start_position;
+                if phase == DispatchPhase::Bubble && event.phase == TouchPhase::Started && area.contains(&at) && hitbox.is_hovered(window) {
+                    window.prevent_default();
+                    cx.stop_propagation();
+                    run(at, cx);
+                }
+            });
+        },
+    )
+    .absolute()
+    .inset_0()
+}
 
 pub fn icon(name: &str, size: f32) -> Svg {
     svg().path(format!("icons/{name}.svg")).flex_none().size(px(size))
@@ -91,7 +180,7 @@ impl RenderOnce for IconButton {
             .justify_center()
             .size(px(self.size))
             .rounded(px(self.size * 0.3))
-            .when(!self.off, |d| d.cursor_pointer().hover(|s| s.bg(t.hover)).active(|s| s.bg(t.active)))
+            .when(!self.off, |d| d.aim().hover(|s| s.bg(t.hover)).active(|s| s.bg(t.active)))
             .child(icon(self.icon, self.glyph).text_color(color))
             .when_some(self.tip, |d, text| d.tooltip(tip(text)))
             .when_some(self.click.filter(|_| !self.off), |d, click| {
@@ -160,15 +249,15 @@ impl RenderOnce for Button {
             .flex_none()
             .items_center()
             .gap(px(7.0))
-            .h(px(32.0))
+            .h(px(if PHONE { 38.0 } else { 32.0 }))
             .px(px(13.0))
-            .rounded(px(9.0))
+            .rounded(px(if PHONE { 12.0 } else { 9.0 }))
             .bg(back)
             .text_color(front)
             .text_size(px(13.0))
             .font_weight(FontWeight::SEMIBOLD)
             .whitespace_nowrap()
-            .map(|d| if self.off { d.opacity(0.5) } else { d.cursor_pointer().hover(|s| s.opacity(0.86)) })
+            .map(|d| if self.off { d.opacity(0.5) } else { d.aim().hover(|s| s.opacity(0.86)) })
             .when_some(self.icon, |d, name| d.child(icon(name, 16.0).text_color(front)))
             .child(self.label)
             .when_some(self.click.filter(|_| !self.off), |d, click| {
@@ -202,7 +291,7 @@ fn tag(id: impl Into<ElementId>, label: impl Into<SharedString>, on: Option<(Hsl
         .rounded(px(8.0))
         .text_size(px(13.0))
         .font_weight(FontWeight::SEMIBOLD)
-        .cursor_pointer()
+        .aim()
         .map(|d| match on {
             Some((back, front)) => d.bg(back).text_color(front),
             None => d.bg(t.raised).text_color(t.text).hover(|s| s.bg(t.active)),
@@ -221,7 +310,7 @@ pub fn switch(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
         .h(px(24.0))
         .px(px(3.0))
         .rounded_full()
-        .cursor_pointer()
+        .aim()
         .bg(if on { t.accent } else { t.text.opacity(0.16) })
         .child(Knob { on, color: if on { t.on_accent } else { t.text.opacity(0.75) } })
 }
@@ -261,6 +350,13 @@ pub fn play_button(playing: bool, loading: bool, size: f32, back: Hsla, front: H
         .rounded_full()
         .bg(back)
         .cursor_pointer()
+        .map(|d| {
+            #[cfg(phone)]
+            if tv() {
+                return d.child(crate::remote::first());
+            }
+            d
+        })
         .hover(|s| s.opacity(0.88))
         .active(|s| s.opacity(0.7))
         .map(|d| if loading && playing { d.child(spinner(size * 0.44, front)) } else { d.child(icon(if playing { "pause" } else { "play" }, size * 0.48).text_color(front)) })
@@ -270,8 +366,26 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
     div().font_family(crate::assets::display_font()).font_weight(if crate::assets::display_font() == "Unbounded" { FontWeight::SEMIBOLD } else { FontWeight::EXTRA_BOLD }).child(text.into())
 }
 
+pub fn cap(title: SharedString, window: &Window, cx: &App) -> Div {
+    let t = theme(cx);
+    let top = f32::from(window.insets().safe_area.top);
+    div()
+        .absolute()
+        .top_0()
+        .left_0()
+        .right_0()
+        .flex()
+        .items_center()
+        .h(px(top + 52.0))
+        .pt(px(top))
+        .pl(px(62.0))
+        .pr(px(18.0))
+        .bg(t.window)
+        .child(heading(title).flex_1().min_w_0().truncate().text_size(px(18.0)))
+}
+
 pub fn spinner(size: f32, color: Hsla) -> impl IntoElement {
-    icon("spinner", size).text_color(color).with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()).with_max_fps(30.0))
+    icon("spinner", size).text_color(color).with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()).with_max_fps(if light() { 12.0 } else { 30.0 }))
 }
 
 pub fn note(symbol: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &App) -> Div {
@@ -362,8 +476,23 @@ impl Render for Slider {
             .flex()
             .items_center()
             .w_full()
-            .h(px(18.0))
+            .h(px(if PHONE { 30.0 } else { 18.0 }))
             .cursor_pointer()
+            .map(|d| {
+                #[cfg(phone)]
+                if tv() {
+                    let slider = cx.entity().downgrade();
+                    return d.child(crate::remote::across(move |by, cx| {
+                        let _ = slider.update(cx, |s, cx| {
+                            s.value = (s.value + by * 0.05).clamp(0.0, 1.0);
+                            cx.emit(Slide::Move(s.value));
+                            cx.emit(Slide::Done(s.value));
+                            cx.notify();
+                        });
+                    }));
+                }
+                d
+            })
             .on_mouse_down(MouseButton::Left, cx.listener(|this, event: &MouseDownEvent, _, cx| {
                 this.reach(event.position, cx);
                 cx.stop_propagation();
@@ -376,6 +505,20 @@ impl Render for Slider {
                     this.reach(event.event.position, cx);
                 }
             }))
+            .child({
+                let (slider, value) = (cx.entity().downgrade(), self.value);
+                touched(
+                    move |at, area| (f32::from(at.x - area.left()) - f32::from(area.size.width) * value).abs() < 32.0,
+                    move |at, done, cx| {
+                        let _ = slider.update(cx, |s, cx| {
+                            s.reach(at, cx);
+                            if done {
+                                s.release(cx);
+                            }
+                        });
+                    },
+                )
+            })
             .child(
                 canvas(move |bounds, _, cx| this.update(cx, |s, _| s.bounds = bounds), |_, _, _, _| {}).absolute().size_full(),
             )
@@ -396,7 +539,7 @@ impl Render for Slider {
                         .size(px(12.0))
                         .rounded_full()
                         .bg(color)
-                        .when(!self.held, |d| d.invisible().group_hover("slider", |s| s.visible())),
+                        .when(!self.held && !PHONE, |d| d.invisible().group_hover("slider", |s| s.visible())),
                 )
             })
     }
@@ -451,7 +594,7 @@ pub fn menu_box(choices: &[Choice], at: Point<Pixels>, close: Rc<dyn Fn(&mut Win
                         .rounded(px(12.0))
                         .text_size(px(14.0))
                         .text_color(color)
-                        .cursor_pointer()
+                        .aim()
                         .hover(|s| s.bg(color.opacity(0.1)))
                         .child(icon(item.icon, 17.0).text_color(color.opacity(0.75)))
                         .child(div().truncate().child(item.label.clone()))
