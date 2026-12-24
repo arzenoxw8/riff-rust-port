@@ -501,9 +501,23 @@ mod tests {
     }
 
     #[test]
-    fn the_example_converts_and_counts() {
-        let code = include_str!("../../../../examples/My-Listening-Stats.js");
-        let report = riff_core::converter::convert("My-Listening-Stats.js", code);
+    fn a_converted_script_counts_and_fills_its_panel() {
+        let code = r#"/**
+ * @name Counter
+ * @version 1.0.0
+ */
+const audio = Riff.audio();
+let heard = Riff.storage.get('heard', 0), before = null, open = false;
+const panel = Riff.panel({ icon: 'clock', title: 'Counter', label: '0s', onOpen() { open = true; }, onClose() { open = false; } });
+const timer = setInterval(() => {
+  const at = audio.currentTime;
+  if (before !== null && at > before) heard += at - before;
+  before = at;
+  Riff.storage.set('heard', heard);
+  if (open && heard > 0) panel.set({ label: heard + 's', view: [{ type: 'list', items: [{ title: 'Heard', value: heard + 's', part: 1 }] }] });
+}, 50);
+return { stop() { clearInterval(timer); } };"#;
+        let report = riff_core::converter::convert("Counter.js", code);
         assert!(report.dropped.is_empty(), "{:?}", report.dropped);
         let plugin = report.plugin.unwrap();
         assert_eq!(&*plugin.script, code);

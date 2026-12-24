@@ -90,8 +90,6 @@ panel.set({ label: '13' });
 | `list` | `id`, `items` of `{ title, subtitle, value, part }`. `part` is a bar from 0 to 1 |
 | `line` | A thin line |
 
-A complete example is [examples/My-Listening-Stats.js](examples/My-Listening-Stats.js).
-
 ## What the old Riff had that this one does not
 
 `Riff.query`, `document` and `window` belong to a web page, and this Riff has none. The plugin marketplace is not included either.
