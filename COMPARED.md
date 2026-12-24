@@ -22,7 +22,7 @@
 | Themes | Changed | Colors of CSS themes only |
 | Plugins and Plugin Converter | New | `.rrpl` files. Crossfade+ and script plugins were converted, added by drag and drop, adjusted and kept after a restart. A font plugin and the rebuilt Listening Stats were tested the same way, the font with another font file than the plugin's own. The crossfade was checked on test tones with a silent output, not compared with the original by ear |
 | Discord status, Last.fm, playlist import from links, My Wave, borrowing the YouTube login from a browser | Ported | |
-| Windows | Ported | The installer works under Wine. The window cannot open there, because Wine lacks Direct Manipulation |
+| Windows | Partly verified | On GitHub's Windows machine the tests pass, the installer works, the window opens, charts load and a second launch works. Playing music, media keys, the tray and updating were not tried there |
 | Updater | Ported | Signature, version and address checks are unit tested; not run against a live 1.0 release |
 
 ## Look
