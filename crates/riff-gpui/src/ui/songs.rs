@@ -7,9 +7,9 @@ use crate::net;
 use crate::pictures::cover;
 use crate::theme::theme;
 use crate::track::{Song, Track};
-use crate::widgets::{Look, button, choice, icon_button, note, spinner};
+use crate::widgets::{choice, heading, icon_button, note, play_button, spinner};
 use gpui::{
-    AppContext, ClickEvent, Context, Entity, IntoElement, ParentElement, Render, SharedString, Styled, Subscription, Window,
+    AppContext, ClickEvent, Context, Entity, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     div, prelude::FluentBuilder, px, uniform_list,
 };
 use serde_json::Value;
@@ -291,50 +291,64 @@ impl Render for Songs {
             _ => "note",
         };
         let store_now = self.core.store.read(cx);
-        let side = if store_now.flag("riff_side_open", false) { 358.0 } else { 0.0 };
-        let wide = store_now.flag("riff_sp_table_cols", true) && f32::from(window.viewport_size().width) - side > 1000.0;
+        let room = super::shell::room(window, cx);
+        let wide = store_now.flag("riff_sp_table_cols", true) && room > 800.0;
         let glass = t.text.opacity(0.1);
-        let tint = if self.picture.is_empty() {
-            div().absolute().inset_0().rounded(px(12.0)).bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(t.text.opacity(if t.dark { 0.46 } else { 0.16 }), 0.0), gpui::linear_color_stop(t.text.opacity(0.0), 1.0)))
-        } else {
-            div().absolute().inset_0().child(super::banners::header(self.picture.clone(), f32::from(window.viewport_size().width) - side - 100.0, 430.0, cx))
+        let art = if room > 700.0 { 196.0 } else { 140.0 };
+        let kind = match &self.page {
+            Page::Album(_) => "Album",
+            Page::History | Page::Queue => "Your listening",
+            Page::Local => "On this computer",
+            Page::Remote { .. } => "Collection",
+            _ => "Playlist",
         };
-        let square = |button: crate::widgets::IconButton| div().flex_none().rounded(px(9.0)).bg(glass).child(button.size(34.0, 17.0));
+        let tint = if self.picture.is_empty() && super::banners::busy(cx) {
+            div()
+        } else if self.picture.is_empty() {
+            div().absolute().inset_0().rounded(px(12.0)).bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(t.accent.opacity(0.3), 0.0), gpui::linear_color_stop(t.accent.opacity(0.0), 1.0)))
+        } else {
+            div().absolute().inset_0().child(super::banners::header(self.picture.clone(), room, 430.0, cx))
+        };
+        let square = |button: crate::widgets::IconButton| div().flex_none().rounded_full().bg(glass).child(button.size(42.0, 18.0));
         div()
             .relative()
             .flex()
             .flex_col()
             .size_full()
-            .rounded(px(12.0))
+            .rounded(px(16.0))
             .overflow_hidden()
-            .child(div().absolute().top_0().left_0().right_0().h(px(430.0)).overflow_hidden().rounded_t(px(12.0)).child(tint))
+            .child(div().absolute().top_0().left_0().right_0().h(px(430.0)).overflow_hidden().rounded_t(px(16.0)).child(tint))
             .child(
                 div()
                     .relative()
                     .flex()
                     .flex_none()
                     .items_end()
-                    .gap(px(19.0))
-                    .px(px(21.0))
-                    .pt(px(21.0))
-                    .pb(px(16.0))
-                    .map(|d| if picture { d.child(cover(self.picture.clone(), 143.0).round(8.0)) } else { d.child(super::sidebar::badge(symbol, 143.0, cx)) })
+                    .gap(px(26.0))
+                    .px(px(28.0))
+                    .pt(px(28.0))
+                    .pb(px(20.0))
+                    .map(|d| if picture { d.child(div().flex_none().rounded(px(16.0)).shadow_2xl().child(cover(self.picture.clone(), art).round(16.0))) } else { d.child(super::sidebar::badge(symbol, art, cx)) })
                     .child(
                         div()
                             .flex()
                             .flex_col()
                             .flex_1()
                             .min_w_0()
-                            .child(div().truncate().text_size(px(23.0)).line_height(px(32.0)).font_weight(gpui::FontWeight::BOLD).child(self.title.clone()))
-                            .child(div().flex().child(div().mt(px(4.0)).truncate().px(px(9.0)).py(px(2.0)).rounded_full().bg(glass).text_size(px(14.0)).font_weight(gpui::FontWeight::MEDIUM).text_color(t.text.opacity(0.8)).child(detail)))
+                            .child(div().text_size(px(13.0)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(t.text.opacity(0.7)).child(kind))
+                            .child(heading(self.title.clone()).truncate().text_size(px(if room > 700.0 { 40.0 } else { 28.0 })).line_height(px(54.0)))
+                            .child(div().truncate().text_size(px(14.0)).text_color(t.text.opacity(0.7)).child(detail))
                             .child(
                                 div()
                                     .flex()
                                     .items_center()
-                                    .gap(px(9.0))
-                                    .mt(px(12.0))
+                                    .gap(px(10.0))
+                                    .mt(px(18.0))
                                     .child(
-                                        button("play", "Play").icon("play").look(Look::Bright).off(none).click(cx.listener(|this, _, _, cx| {
+                                        play_button(false, false, 52.0, t.accent, t.on_accent).when(none, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| {
+                                            if this.shown.is_empty() {
+                                                return;
+                                            }
                                             let (songs, context) = (this.shown.clone(), this.context());
                                             this.core.player.update(cx, |p, cx| p.play(songs, 0, context, cx));
                                         })),
@@ -354,7 +368,7 @@ impl Render for Songs {
                                     })
                                     .child(square(icon_button("menu", "dots").color(t.text).tip("More options").click(cx.listener(|this, e, _, cx| this.more_menu(e, cx)))))
                                     .child(div().flex_1())
-                                    .when(self.finding, |d| d.child(div().w(px(170.0)).px(px(10.0)).py(px(7.0)).rounded(px(9.0)).bg(glass).text_size(px(14.0)).child(self.filter.clone())))
+                                    .when(self.finding, |d| d.child(div().w(px(170.0)).px(px(16.0)).py(px(10.0)).rounded_full().bg(glass).text_size(px(14.0)).child(self.filter.clone())))
                                     .child(square(icon_button("find", "search").color(t.text).tip("Search in this list").click(cx.listener(|this, _, window, cx| {
                                         this.finding = !this.finding;
                                         if this.finding {
@@ -383,7 +397,7 @@ impl Render for Songs {
                         self.shown.len(),
                         cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
                             let columns = Columns {
-                                number: false,
+                                number: true,
                                 album: wide && !matches!(this.page, Page::Album(_)),
                                 plays: false,
                                 date: wide && matches!(this.page, Page::Playlist(_) | Page::Favorites | Page::History),
@@ -395,7 +409,7 @@ impl Render for Songs {
                                     this.core.player.update(cx, |p, cx| if queue { p.play_at(i, cx) } else { p.play(songs, i, context, cx) });
                                 });
                             });
-                            range.map(|i| div().h(px(ROW)).pl(px(27.0)).pr(px(27.0)).child(row(i, &this.shown[i], columns, this.origin(), run.clone(), cx))).collect::<Vec<_>>()
+                            range.map(|i| div().h(px(ROW)).px(px(18.0)).child(row(i, &this.shown[i], columns, this.origin(), run.clone(), cx))).collect::<Vec<_>>()
                         }),
                     )
                     .flex_1()

@@ -4,7 +4,7 @@ use super::{Core, Page, core, play};
 use crate::net;
 use crate::theme::theme;
 use crate::track::{Song, Track, grouped};
-use crate::widgets::{Look, button, heading, icon, note, spinner};
+use crate::widgets::{Look, button, heading, icon, note, play_button, spinner};
 use gpui::{
     Context, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px,
@@ -73,14 +73,15 @@ impl Render for ArtistPage {
             .child(
                 div()
                     .relative()
-                    .h(px(300.0))
-                    .child(super::banners::hero(banner, width - 90.0, 300.0))
+                    .h(px(360.0))
+                    .child(super::banners::hero(banner, super::shell::room(window, cx), 360.0))
+                    .child(div().absolute().inset_0().bg(gpui::linear_gradient(180.0, gpui::linear_color_stop(t.window.opacity(0.0), 0.3), gpui::linear_color_stop(t.window.opacity(0.62), 0.8))))
                     .child(
                         div()
                             .absolute()
-                            .left(px(22.0))
-                            .right(px(22.0))
-                            .bottom(px(12.0))
+                            .left(px(28.0))
+                            .right(px(28.0))
+                            .bottom(px(14.0))
                             .flex()
                             .flex_col()
                             .gap(px(6.0))
@@ -89,17 +90,21 @@ impl Render for ArtistPage {
                                     .flex()
                                     .items_center()
                                     .gap(px(10.0))
-                                    .child(heading(self.name.clone()).truncate().text_size(px(42.0)))
+                                    .child(heading(self.name.clone()).truncate().text_size(px(58.0)).line_height(px(76.0)))
                                     .when(data["isVerified"] == true, |d| d.child(icon("verified", 20.0).text_color(t.accent))),
                             )
                             .child(div().text_color(t.muted).child(fans.unwrap_or_default()))
                             .child(
                                 div()
                                     .flex()
-                                    .gap(px(8.0))
-                                    .child(button("play", "Play").icon("play").look(Look::Accent).off(none).click(cx.listener(|this, _, _, cx| {
+                                    .items_center()
+                                    .gap(px(10.0))
+                                    .mt(px(8.0))
+                                    .child(play_button(false, false, 52.0, t.accent, t.on_accent).when(none, |d| d.opacity(0.4)).on_click(cx.listener(|this, _, _, cx| {
                                         let songs = this.songs.clone();
-                                        this.core.player.update(cx, |p, cx| p.play(songs, 0, "artist", cx));
+                                        if !songs.is_empty() {
+                                            this.core.player.update(cx, |p, cx| p.play(songs, 0, "artist", cx));
+                                        }
                                     })))
                                     .child(button("shuffle", "Shuffle").icon("shuffle").off(none).click(cx.listener(|this, _, _, cx| {
                                         let songs = this.songs.clone();
@@ -117,15 +122,15 @@ impl Render for ArtistPage {
                 div()
                     .flex()
                     .flex_col()
-                    .gap(px(14.0))
-                    .p(px(20.0))
+                    .gap(px(18.0))
+                    .p(px(28.0))
                     .when(none, |d| d.child(note("user", "No songs found", "Riff couldn't find songs for this artist.", cx)))
                     .when(!none, |d| {
                         d.child(
                             div()
                                 .flex()
                                 .items_center()
-                                .child(heading("Popular songs").text_size(px(21.0)).flex_1())
+                                .child(heading("Popular songs").text_size(px(22.0)).flex_1())
                                 .child(button("every", if self.every { "Show less" } else { "Show all" }).look(Look::Ghost).click(cx.listener(|this, _, _, cx| {
                                     this.every = !this.every;
                                     cx.notify();

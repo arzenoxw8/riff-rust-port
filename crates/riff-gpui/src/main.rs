@@ -9,9 +9,11 @@ mod gpu;
 mod input;
 mod instance;
 mod lyrics;
+mod motion;
 mod net;
 mod pictures;
 mod player;
+mod plugins;
 mod sound;
 mod store;
 mod theme;
@@ -40,11 +42,13 @@ fn start(inbox: UnboundedReceiver<desktop::Ask>, cx: &mut App) {
     cx.set_global(look);
     let player = cx.new(|cx| player::Player::new(store.clone(), cx));
     cx.set_global(Core { player, store });
+    plugins::start(cx);
     updater::start(cx);
     net::runtime().spawn(async { discord::set_enabled(storage::discord_enabled()) });
     actions::start(cx);
     desktop::start(inbox, cx);
     desktop::show(cx);
+    desktop::keep_tidy(cx);
     match brought {
         legacy::Import::Done(_) => welcome("Your playlists, liked songs and settings are here", cx),
         legacy::Import::Failed(_) => welcome("The older Riff's playlists could not be read. Riff 0.9.1 can still open them.", cx),
@@ -75,6 +79,8 @@ fn main() {
     if !instance::claim() {
         return;
     }
+    #[cfg(target_os = "linux")]
+    gpu::load_one_driver();
     #[cfg(target_os = "linux")]
     gpu::avoid_nvidia();
     gpui_platform::application().with_assets(assets::Assets).run(|cx| start(inbox, cx));

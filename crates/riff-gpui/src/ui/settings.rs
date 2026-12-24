@@ -1,15 +1,18 @@
+use super::addons::{Addons, Turn};
 use super::equalizer::{Changed, Equalizer};
 use super::graph::{Graph, Part, Range, legend, segments, slot};
 use super::{Core, ask_sure, ask_text, core, open_menu, toast};
 use crate::input::{TextInput, Typed};
-use crate::pictures::{self, logo};
+use crate::motion::{ease, hover, rise};
+use crate::pictures::{self, Paint, backdrop, logo};
 use crate::player::{read_sound, write_sound};
 use crate::theme::{Theme, parse_color, theme};
 use crate::updater::{self, State};
 use crate::widgets::{Look, Slide, Slider, button, chip, choice, heading, icon, icon_button, spinner, switch, tip};
 use crate::{actions, files, net};
 use gpui::{
-    AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
+    Animation, AnimationExt, AnyElement, App, AppContext, ClickEvent, Context, Div, ElementId, Entity, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, RenderOnce, SharedString, Stateful,
     StatefulInteractiveElement, Styled, Subscription, Window, div, prelude::FluentBuilder, px, relative, rgb,
 };
 use riff_core::{discord, google, lan, launcher, logger, memory, outputs, paths, storage, themes};
@@ -18,6 +21,7 @@ use std::time::Duration;
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
+    Home,
     Interface,
     Theme,
     Banners,
@@ -27,25 +31,39 @@ enum Tab {
     Memory,
     About,
     Advanced,
-    Themes,
+    Plugins,
+    Converter,
     Account,
     Audio,
 }
 
-const TABS: [(Tab, &str, &str); 10] = [
-    (Tab::Interface, "Interface", "nav-interface"),
-    (Tab::Theme, "Theme", "nav-theme"),
-    (Tab::Banners, "Banners", "nav-banners"),
-    (Tab::Tracks, "Tracks", "nav-tracks"),
-    (Tab::Links, "Integrations", "nav-links"),
-    (Tab::Storage, "Storage", "nav-storage"),
-    (Tab::Memory, "Memory (RAM)", "nav-memory"),
-    (Tab::About, "About", "nav-about"),
-    (Tab::Advanced, "Advanced", "nav-advanced"),
-    (Tab::Themes, "Custom themes", "nav-theme"),
+type Section = (Tab, &'static str, &'static str, &'static str, u32);
+
+const SECTIONS: [Section; 13] = [
+    (Tab::Account, "Account", "You, your devices and your backup", "user", 0xf0527a),
+    (Tab::Theme, "Theme", "Colors for the whole app", "nav-theme", 0xa56bff),
+    (Tab::Banners, "Banners", "Pictures behind your playlists and the window", "nav-banners", 0xff8a3d),
+    (Tab::Interface, "Interface", "The window, the mini player and shortcuts", "nav-interface", 0x4c8dff),
+    (Tab::Audio, "Sound", "Equalizer, speed and effects", "audio", 0x2fb98a),
+    (Tab::Tracks, "Tracks", "How songs play, and their lyrics", "nav-tracks", 0xe2b33c),
+    (Tab::Links, "Integrations", "Other services Riff can work with", "nav-links", 0x5b6cff),
+    (Tab::Plugins, "Plugins", "Add new things to Riff", "nav-plugins", 0xe05fc0),
+    (Tab::Converter, "Plugin Converter", "Turns plugins from the old Riff into .rrpl files", "nav-convert", 0x35b5c9),
+    (Tab::Storage, "Storage", "What Riff keeps on this computer", "nav-storage", 0x3f9fe0),
+    (Tab::Memory, "Memory", "Live, updated every second", "nav-memory", 0x7bb342),
+    (Tab::Advanced, "Advanced", "Quality, accounts and network", "nav-advanced", 0x8790a5),
+    (Tab::About, "About", "The project and its people", "nav-about", 0xfa6b1f),
 ];
 
-const PLACES: [(&str, Tab); 43] = [
+fn shown(tab: Tab) -> &'static Section {
+    SECTIONS.iter().find(|s| s.0 == tab).unwrap_or(&SECTIONS[0])
+}
+
+fn paint(color: u32) -> gpui::Hsla {
+    rgb(color).into()
+}
+
+const PLACES: [(&str, Tab); 46] = [
     ("Blurred cover background", Tab::Banners),
     ("Playlist and Now Playing banners", Tab::Banners),
     ("Custom app background", Tab::Banners),
@@ -84,7 +102,10 @@ const PLACES: [(&str, Tab); 43] = [
     ("Song quality", Tab::Advanced),
     ("Minimize to tray on close", Tab::Advanced),
     ("Allow multiple instances", Tab::Advanced),
-    ("Theme files", Tab::Themes),
+    ("Theme files", Tab::Theme),
+    ("Riff plugins (.rrpl)", Tab::Plugins),
+    ("Open plugins folder", Tab::Plugins),
+    ("Convert old .js plugins", Tab::Converter),
     ("Nickname", Tab::Account),
     ("Wi-Fi sync", Tab::Account),
     ("Riff account file (.rfacc)", Tab::Account),
@@ -319,6 +340,7 @@ pub struct SettingsPage {
     ram: Entity<Graph>,
     computer: Entity<Graph>,
     disk: Entity<Graph>,
+    addons: Entity<Addons>,
     pictures: usize,
     sizes: Value,
     tools: Value,
@@ -339,41 +361,125 @@ fn size(bytes: u64) -> String {
     }
 }
 
-fn group(title: impl Into<SharedString>, cx: &App) -> Div {
+#[derive(IntoElement)]
+pub struct Group {
+    title: SharedString,
+    plain: bool,
+    tall: f32,
+    children: Vec<AnyElement>,
+}
+
+pub fn group(title: impl Into<SharedString>) -> Group {
+    Group { title: title.into(), plain: false, tall: 0.0, children: Vec::new() }
+}
+
+fn loose(child: impl IntoElement) -> Group {
+    Group { title: SharedString::default(), plain: true, tall: 0.0, children: vec![child.into_any_element()] }
+}
+
+impl Group {
+    fn tall(mut self, rows: f32) -> Self {
+        self.tall = rows;
+        self
+    }
+}
+
+fn columns(groups: Vec<Group>, two: bool) -> Div {
+    let mut page = div().flex().flex_col().w_full();
+    let mut wait: Vec<Group> = Vec::new();
+    let flush = |page: Div, wait: &mut Vec<Group>| {
+        if !two || wait.len() < 2 {
+            return page.children(wait.drain(..));
+        }
+        let mut sides: [(f32, Vec<Group>); 2] = [(0.0, Vec::new()), (0.0, Vec::new())];
+        for group in wait.drain(..) {
+            let side = usize::from(sides[1].0 < sides[0].0);
+            sides[side].0 += 1.0 + group.children.len() as f32 + group.tall;
+            sides[side].1.push(group);
+        }
+        page.child(div().flex().items_start().gap(px(24.0)).children(sides.map(|(_, list)| div().flex().flex_col().flex_1().min_w_0().children(list))))
+    };
+    for group in groups {
+        if group.plain {
+            page = flush(page, &mut wait).child(group);
+        } else {
+            wait.push(group);
+        }
+    }
+    flush(page, &mut wait)
+}
+
+impl ParentElement for Group {
+    fn extend(&mut self, elements: impl IntoIterator<Item = AnyElement>) {
+        self.children.extend(elements);
+    }
+}
+
+impl RenderOnce for Group {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let t = theme(cx);
+        let whole = div().flex().flex_none().flex_col().mb(px(28.0));
+        if self.plain {
+            return whole.children(self.children);
+        }
+        whole.child(heading(self.title).ml(px(6.0)).mb(px(11.0)).text_size(px(17.0))).child(
+            card(cx).p(px(6.0)).children(self.children.into_iter().map(|child| div().rounded(px(14.0)).hover(|s| s.bg(t.text.opacity(0.04))).child(child))),
+        )
+    }
+}
+
+fn card(cx: &App) -> Div {
+    let t = theme(cx);
+    div().flex().flex_none().flex_col().rounded(px(20.0)).bg(t.text.opacity(0.055))
+}
+
+fn boxed(row: Div, cx: &App) -> AnyElement {
+    row.flex_none().rounded(px(16.0)).bg(theme(cx).text.opacity(0.05)).into_any_element()
+}
+
+fn segmented(cx: &App) -> Div {
+    div().flex().flex_none().gap(px(2.0)).p(px(3.0)).rounded_full().bg(theme(cx).text.opacity(0.07))
+}
+
+fn segment(id: impl Into<ElementId>, label: impl Into<SharedString>, on: bool, cx: &App) -> Stateful<Div> {
     let t = theme(cx);
     div()
+        .id(id)
         .flex()
-        .flex_none()
-        .flex_col()
-        .gap(px(2.0))
-        .mb(px(20.0))
-        .child(div().mb(px(6.0)).text_size(px(12.5)).font_weight(FontWeight::SEMIBOLD).text_color(t.muted).child(title.into()))
+        .items_center()
+        .h(px(28.0))
+        .px(px(13.0))
+        .rounded_full()
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .font_weight(FontWeight::SEMIBOLD)
+        .map(|d| if on { d.bg(t.accent).text_color(t.on_accent) } else { d.text_color(t.muted).hover(|s| s.text_color(t.text)) })
+        .child(label.into())
 }
 
-fn panel(cx: &App) -> Div {
-    div().flex().flex_none().flex_col().gap(px(14.0)).p(px(18.0)).rounded(px(10.0)).bg(theme(cx).text.opacity(0.022))
+fn panel() -> Div {
+    div().flex().flex_none().flex_col().gap(px(14.0)).p(px(14.0))
 }
 
-fn row(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
+pub fn row(title: impl Into<SharedString>, hint: impl Into<SharedString>, cx: &App) -> Div {
     let t = theme(cx);
     let hint = hint.into();
     div()
         .flex()
         .items_center()
         .gap(px(14.0))
-        .min_h(px(64.0))
-        .px(px(16.0))
-        .py(px(9.0))
-        .rounded(px(10.0))
-        .bg(t.text.opacity(0.022))
+        .min_h(px(58.0))
+        .px(px(14.0))
+        .py(px(10.0))
         .child(
             div()
                 .flex()
                 .flex_col()
                 .flex_1()
                 .min_w_0()
-                .child(div().text_size(px(15.5)).child(title.into()))
-                .when(!hint.is_empty(), |d| d.child(div().text_size(px(14.0)).text_color(t.muted).child(hint))),
+                .gap(px(1.0))
+                .child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child(title.into()))
+                .when(!hint.is_empty(), |d| d.child(div().text_size(px(13.0)).text_color(t.muted).child(hint))),
         )
 }
 
@@ -397,35 +503,106 @@ pub fn save_preset(core: &Core, cx: &mut App) {
     }, cx);
 }
 
-pub fn preset_chips(core: &Core, cx: &App) -> Vec<AnyElement> {
-    let sound = core.player.read(cx).sound.clone();
-    let own = core.store.read(cx).parsed("devsize_custom_presets");
-    let show = |at: usize, name: String, settings: Value| {
-        let (on, core) = (read_sound(&settings) == sound, core.clone());
-        chip(("preset", at), name, on, cx).on_click(move |_, _, cx| use_preset(&core, &settings, cx))
-    };
-    let mut chips: Vec<AnyElement> =
-        PRESETS.iter().enumerate().map(|(i, (name, settings))| show(i, name.to_string(), serde_json::from_str(settings).unwrap_or(Value::Null)).into_any_element()).collect();
-    for (i, preset) in own.as_array().into_iter().flatten().enumerate() {
-        let (core, id) = (core.clone(), preset["id"].clone());
-        let own = show(PRESETS.len() + i, preset["name"].as_str().unwrap_or("Preset").to_string(), preset["settings"].clone());
-        let own = own.on_mouse_down(gpui::MouseButton::Right, move |event, _, cx| {
-            let (core, id) = (core.clone(), id.clone());
-            let delete = choice("trash", "Delete preset", move |_, cx| {
-                core.store.update(cx, |s, cx| {
-                    let mut list = s.parsed("devsize_custom_presets").as_array().cloned().unwrap_or_default();
-                    list.retain(|p| p["id"] != id);
-                    s.set("devsize_custom_presets", Value::Array(list), cx);
-                });
-            });
-            open_menu(event.position, vec![delete], cx);
-        });
-        chips.push(own.into_any_element());
-    }
-    chips
+struct Preset {
+    name: String,
+    settings: Value,
+    own: Option<Value>,
 }
 
-fn refresh_theme(core: &Core, cx: &mut App) {
+fn presets(core: &Core, cx: &App) -> Vec<Preset> {
+    let ready = PRESETS.iter().map(|(name, settings)| Preset { name: name.to_string(), settings: serde_json::from_str(settings).unwrap_or(Value::Null), own: None });
+    let own = core.store.read(cx).parsed("devsize_custom_presets");
+    let own = own.as_array().into_iter().flatten().map(|p| Preset { name: p["name"].as_str().unwrap_or("Preset").to_string(), settings: p["settings"].clone(), own: Some(p["id"].clone()) });
+    ready.chain(own).collect()
+}
+
+fn delete_preset(core: &Core, id: &Value, cx: &mut App) {
+    core.store.update(cx, |s, cx| {
+        let mut list = s.parsed("devsize_custom_presets").as_array().cloned().unwrap_or_default();
+        list.retain(|p| p["id"] != *id);
+        s.set("devsize_custom_presets", Value::Array(list), cx);
+    });
+}
+
+fn describe(sound: &crate::sound::Settings) -> String {
+    let times = |n: f32| format!("{}\u{d7}", (n * 100.0).round() / 100.0);
+    let mut parts = Vec::new();
+    if sound.speed != 1.0 {
+        parts.push(format!("{} speed, same pitch", times(sound.speed)));
+    }
+    if sound.speed_pitch != 1.0 {
+        parts.push(format!("{} speed", times(sound.speed_pitch)));
+    }
+    if sound.pitch != 0.0 {
+        parts.push(format!("pitch {:+}", sound.pitch));
+    }
+    for (name, level) in [("reverb", sound.reverb), ("echo", sound.echo), ("distortion", sound.distortion)] {
+        if level > 0.0 {
+            parts.push(format!("{level:.0}% {name}"));
+        }
+    }
+    if sound.eq != [0.0; 3] || sound.bands != [0.0; 10] {
+        parts.push("own equalizer".into());
+    }
+    if sound.volume != 1.0 {
+        parts.push(format!("{:.0}% volume", sound.volume * 100.0));
+    }
+    if parts.is_empty() { "The song as it is".into() } else { parts.join(", ") }
+}
+
+pub fn presets_height(cx: &App) -> f32 {
+    142.0 + presets(&core(cx), cx).len() as f32 * 66.0
+}
+
+pub fn preset_cards(core: &Core, cx: &App) -> Vec<AnyElement> {
+    const LOOKS: [(&str, u32); 7] =
+        [("note", 0x8790a5), ("fx-tempo", 0x4c8dff), ("flame", 0xff8a3d), ("fx-sleep", 0x5b6cff), ("fx-enhance", 0xe05fc0), ("fx-effects", 0xf0527a), ("save-preset", 0x2fb98a)];
+    let now = core.player.read(cx).sound.clone();
+    presets(core, cx)
+        .into_iter()
+        .enumerate()
+        .map(|(at, preset)| {
+            let sound = read_sound(&preset.settings);
+            let (symbol, color) = LOOKS[at.min(LOOKS.len() - 1)];
+            let (on, about, color) = (sound == now, describe(&sound), paint(color));
+            let (use_core, drop_core) = (core.clone(), core.clone());
+            let (name, own, settings) = (preset.name, preset.own, preset.settings);
+            hover(("preset-card", at), move |part, window, cx| {
+                let t = theme(cx);
+                let lit = ease(("preset-lit", at), if on { 1.0 } else { 0.0 }, 220, window, cx);
+                div()
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(13.0))
+                    .h(px(60.0))
+                    .px(px(9.0))
+                    .rounded(px(16.0))
+                    .cursor_pointer()
+                    .bg(t.card.blend(t.text.opacity(0.035 + 0.045 * part)).blend(color.opacity(0.26 * lit)))
+                    .child(div().flex().flex_none().items_center().justify_center().size(px(42.0)).rounded(px(13.0)).bg(t.card.blend(color.opacity(0.35 + 0.4 * lit.max(part * 0.5)))).child(icon(symbol, 20.0).text_color(if t.dark { gpui::white() } else { t.text })))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(name))
+                            .child(div().truncate().text_size(px(12.5)).text_color(t.text.opacity(0.62)).child(about)),
+                    )
+                    .when_some(own.filter(|_| part > 0.0), |d, id| {
+                        d.child(div().opacity(part).child(icon_button(("preset-gone", at), "trash").size(30.0, 14.0).tip("Delete preset").click(move |_, _, cx| {
+                            cx.stop_propagation();
+                            delete_preset(&drop_core, &id, cx)
+                        })))
+                    })
+                    .when(lit > 0.0, |d| d.child(div().flex_none().mr(px(6.0)).opacity(lit).child(icon("check", 15.0).text_color(t.text))))
+            })
+            .click(move |_, _, cx| use_preset(&use_core, &settings, cx))
+            .into_any_element()
+        })
+        .collect()
+}
+
+pub fn refresh_theme(core: &Core, cx: &mut App) {
     let store = core.store.read(cx);
     let next = Theme::chosen(store.text("riff_theme_mode"), store.text("riff_theme_accent"));
     cx.set_global(next);
@@ -466,6 +643,11 @@ impl SettingsPage {
             }));
             dials.push((dial, slider));
         }
+        let addons = cx.new(Addons::new);
+        watch.push(cx.subscribe(&addons, |this, _, turn: &Turn, cx| {
+            let tab = if matches!(turn, Turn::Converter) { Tab::Converter } else { Tab::Plugins };
+            this.open(tab, cx);
+        }));
         let bands = cx.new(|cx| Equalizer::new(core.player.read(cx).sound.bands));
         watch.push(cx.subscribe(&bands, |this, bands, event: &Changed, cx| {
             let levels = bands.read(cx).bands;
@@ -480,9 +662,9 @@ impl SettingsPage {
         let ram = cx.new(|_| Graph::new(121, 1, Range::FromZero, bytes));
         let computer = cx.new(|_| Graph::new(121, 1, Range::Full(1.0), bytes));
         let disk = cx.new(|_| Graph::new(91, 2, Range::Around, bytes));
-        Self {
+        let mut page = Self {
             core,
-            tab: if audio { Tab::Audio } else { Tab::Interface },
+            tab: if audio { Tab::Audio } else { Tab::Home },
             audio,
             panel: 1,
             find,
@@ -492,6 +674,7 @@ impl SettingsPage {
             ram,
             computer,
             disk,
+            addons,
             pictures: 0,
             sizes: Value::Null,
             tools: Value::Null,
@@ -502,7 +685,11 @@ impl SettingsPage {
             pace: Value::Null,
             scanning: false,
             _watch: watch,
+        };
+        if !audio {
+            page.open(Tab::Home, cx);
         }
+        page
     }
 
     fn refresh_dials(&self, cx: &mut Context<Self>) {
@@ -513,14 +700,38 @@ impl SettingsPage {
         cx.notify();
     }
 
+    pub fn show_sound(&mut self, cx: &mut Context<Self>) {
+        self.open(Tab::Audio, cx);
+    }
+
     pub fn show_account(&mut self, cx: &mut Context<Self>) {
         self.open(Tab::Account, cx);
     }
 
+    pub fn back(&mut self, cx: &mut Context<Self>) -> bool {
+        if self.audio || self.tab == Tab::Home {
+            return false;
+        }
+        self.open(Tab::Home, cx);
+        true
+    }
+
     fn open(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.find.update(cx, |f, cx| f.set("", cx));
         cx.notify();
         match tab {
+            Tab::Home => {
+                cx.spawn(async move |this, cx| {
+                    let used = net::run(async { tokio::task::spawn_blocking(memory::usage).await.unwrap_or(Value::Null) }).await.unwrap_or(Value::Null);
+                    let sizes = cx.background_executor().spawn(async { storage::breakdown() }).await;
+                    let _ = this.update(cx, |this, cx| {
+                        (this.memory, this.sizes) = (used, sizes);
+                        cx.notify();
+                    });
+                })
+                .detach();
+            }
             Tab::Memory => self.watch_memory(cx),
             Tab::Storage => self.watch_storage(cx),
             Tab::Account | Tab::Advanced => {
@@ -570,7 +781,7 @@ impl SettingsPage {
         .detach();
     }
 
-    fn themes(&self, cx: &mut Context<Self>) -> Div {
+    fn themes(&self, cx: &mut Context<Self>) -> Group {
         let list = themes::list().as_array().cloned().unwrap_or_default();
         let this = cx.entity().downgrade();
         let import = move |_: &ClickEvent, _: &mut Window, cx: &mut App| {
@@ -582,7 +793,7 @@ impl SettingsPage {
                 let _ = this.update(cx, |_, cx| cx.notify());
             });
         };
-        group("Themes", cx)
+        group("Your own themes")
             .child(row("Theme files", "Riff's CSS themes. Their colors are used, not their layout.", cx).child(button("theme-in", "Import").click(import)))
             .children(list.into_iter().enumerate().map(|(i, item)| {
                 let text = |key: &str| item[key].as_str().unwrap_or("").to_string();
@@ -648,7 +859,7 @@ impl SettingsPage {
             .when(paused, |d| d.child(button("pace-now", "Try now").click(cx.listener(|this, _, _, cx| this.check_pace(true, cx)))))
     }
 
-    fn banners(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn banners(&self, cx: &mut Context<Self>) -> Vec<Group> {
         const FITS: &[(&str, &str)] = &[("fit", "Fit"), ("zoom", "Zoom"), ("stretch", "Stretch")];
         let redraw = |_: &Core, _: bool, cx: &mut App| cx.refresh_windows();
         let store = self.core.store.read(cx);
@@ -670,7 +881,7 @@ impl SettingsPage {
             _ => "Your own picture behind the whole app",
         };
         vec![
-            group("Banners", cx)
+            group("Banners")
                 .child(self.flag("riff_adv_banners", true, "Playlist & Now Playing banners", "The cover as a banner on top of playlists and albums", redraw, cx))
                 .when(banners, |d| {
                     d.child(self.flag("riff_adv_track_banners", false, "Now Playing cover banner", "The same behind the panel on the right", redraw, cx))
@@ -678,7 +889,7 @@ impl SettingsPage {
                         .child(row("Banner fit", "", cx).child(self.options("riff_banner_fit", "zoom", FITS, |_, cx| cx.refresh_windows(), cx)))
                         .children([Dial::BannerBlur, Dial::BannerOpacity, Dial::BannerFade].into_iter().filter_map(|d| self.dial(d, cx)))
                 }),
-            group("Background", cx)
+            group("Background")
                 .child(self.flag("riff_adv_cover_bg", true, "Blurred cover background", "Colors the window with the cover of the song that is playing", redraw, cx))
                 .when(cover, |d| d.children([Dial::CoverBright, Dial::CoverBlur].into_iter().filter_map(|d| self.dial(d, cx))))
                 .child(row("Custom app background", behind, cx).child(choose_back))
@@ -686,7 +897,7 @@ impl SettingsPage {
         ]
     }
 
-    fn youtube(&self, cx: &mut Context<Self>) -> Div {
+    fn youtube(&self, cx: &mut Context<Self>) -> Group {
         let on = self.youtube["loggedIn"] == true;
         let name = ["name", "handle"].iter().find_map(|k| self.youtube["user"][*k].as_str()).filter(|n| !n.is_empty());
         let state = match (on, name) {
@@ -698,7 +909,7 @@ impl SettingsPage {
         let again = move |cx: &mut App| {
             let _ = this.update(cx, |this, cx| this.check_youtube(cx));
         };
-        group("YouTube", cx)
+        group("YouTube")
             .child(self.saver(cx))
             .child(
                 row("Account", state, cx)
@@ -716,13 +927,13 @@ impl SettingsPage {
             .when(on, |d| d.child(row("Likes and playlists", "Copied into Riff. Songs you already have are not added twice.", cx).child(button("yt-import", "Import").click(|_, _, cx| actions::import_youtube(cx)))))
     }
 
-    fn sharing(&self, cx: &mut Context<Self>) -> Div {
+    fn sharing(&self, cx: &mut Context<Self>) -> Group {
         let on = self.core.store.read(cx).flag("riff_lan_on", false);
         let ip = self.devices["localIp"].as_str().unwrap_or("");
         let hint = if on && !ip.is_empty() { format!("This computer is {ip}") } else { "Anyone running Riff on your network can then read and add to your library, and play songs here".into() };
         let core = self.core.clone();
         let list = self.devices["devices"].as_array().cloned().unwrap_or_default();
-        group("Other devices on this Wi-Fi", cx)
+        group("Other devices on this Wi-Fi")
             .child(row("Share with my devices", hint, cx).child(switch("riff_lan_on", on, cx).on_click(cx.listener(move |this, _, _, cx| {
                 core.store.update(cx, |s, cx| s.set_flag("riff_lan_on", !on, cx));
                 actions::share(!on, cx);
@@ -768,7 +979,7 @@ impl SettingsPage {
             })
     }
 
-    fn proxy(&self, cx: &mut Context<Self>) -> Div {
+    fn proxy(&self, cx: &mut Context<Self>) -> Group {
         let store = self.core.store.read(cx);
         let on = store.text("riff_proxy_enabled") == "true";
         let list = store.parsed("riff_proxy_list").as_array().cloned().unwrap_or_default();
@@ -777,7 +988,7 @@ impl SettingsPage {
         let shown = url.rsplit('@').next().unwrap_or("").to_string();
         let (core, other) = (self.core.clone(), self.core.clone());
         let old = url.clone();
-        group("Proxy", cx).child(
+        group("Proxy").child(
             row("Use a proxy", if url.is_empty() { "For networks where YouTube is blocked".into() } else { shown }, cx)
                 .child(button("proxy-set", if url.is_empty() { "Add" } else { "Change" }).click(move |_, _, cx| {
                     let core = core.clone();
@@ -866,8 +1077,8 @@ impl SettingsPage {
                 .gap(px(14.0))
                 .px(px(15.0))
                 .py(px(10.0))
-                .rounded(px(10.0))
-                .bg(t.text.opacity(0.02))
+                .rounded(px(16.0))
+                .bg(t.text.opacity(0.05))
                 .child(div().text_size(px(15.0)).child(name))
                 .child(div().id(name).child(slider.clone()))
                 .child(
@@ -889,20 +1100,20 @@ impl SettingsPage {
         let (sleeping, sleep) = (player.sleep.is_some(), player.sleep_label().unwrap_or_else(|| "Off".into()));
         let mut body: Vec<AnyElement> = Vec::new();
         let knobs = |list: &[Dial], cx: &mut Context<Self>| list.iter().filter_map(|d| self.knob(*d, cx)).map(IntoElement::into_any_element).collect::<Vec<_>>();
-        let keep = self.flag("riff_persist_sound_settings", false, "Save sound settings", "", |core, on, cx| if on { core.player.update(cx, |p, cx| p.save_sound(cx)) }, cx).into_any_element();
+        let keep = boxed(self.flag("riff_persist_sound_settings", false, "Save sound settings", "", |core, on, cx| if on { core.player.update(cx, |p, cx| p.save_sound(cx)) }, cx), cx);
         match self.panel {
             0 => {
-                body.push(row("Clear sound", "", cx).child(switch("hq", hq, cx).on_click(cx.listener(move |this, _, _, cx| this.core.player.update(cx, |p, cx| {
+                body.push(boxed(row("Clear sound", "", cx).child(switch("hq", hq, cx).on_click(cx.listener(move |this, _, _, cx| this.core.player.update(cx, |p, cx| {
                     p.apply_sound(cx, |p| p.hq_on = !hq);
                     p.save_sound(cx);
-                })))).into_any_element());
+                })))), cx));
                 if hq {
                     body.extend(knobs(&[Dial::Vocal, Dial::Air, Dial::Bass], cx));
                 }
-                body.push(row("Normalize volume", "", cx).child(switch("even", auto, cx).on_click(cx.listener(move |this, _, _, cx| {
+                body.push(boxed(row("Normalize volume", "", cx).child(switch("even", auto, cx).on_click(cx.listener(move |this, _, _, cx| {
                     this.core.store.update(cx, |s, cx| s.set_flag("riff_audio_normalize", !auto, cx));
                     this.core.player.update(cx, |p, cx| p.apply_options(cx));
-                }))).into_any_element());
+                }))), cx));
             }
             1 => {
                 body.push(
@@ -996,30 +1207,32 @@ impl SettingsPage {
     fn options(&self, key: &'static str, normal: &'static str, list: &'static [(&'static str, &'static str)], after: fn(&Core, &mut App), cx: &Context<Self>) -> Div {
         let own = self.core.store.read(cx).text(key);
         let own = if own.is_empty() { normal } else { own };
-        div().flex().flex_wrap().justify_end().gap(px(6.0)).children(list.iter().map(|(value, label)| {
-            let core = self.core.clone();
-            chip(*value, *label, own == *value, cx).on_click(move |_, _, cx| {
+        let short = list.len() < 8;
+        let choices = list.iter().map(|(value, label)| {
+            let (core, on) = (self.core.clone(), own == *value);
+            let item = if short { segment(*value, *label, on, cx) } else { chip(*value, *label, on, cx) };
+            item.on_click(move |_, _, cx| {
                 core.store.update(cx, |s, cx| s.set(key, value, cx));
                 after(&core, cx);
             })
-        }))
+        });
+        if short { segmented(cx).children(choices) } else { div().flex().flex_wrap().gap(px(6.0)).children(choices) }
     }
 
-    fn sound(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        let t = theme(cx);
+    fn sound(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let player = self.core.player.read(cx);
         let (hq_on, engine) = (player.hq_on, player.hq.engine.clone());
-        let presets = div().flex().flex_wrap().gap(px(7.0)).children(preset_chips(&self.core, cx)).child(button("save", "Save current").icon("plus").look(Look::Ghost).click(cx.listener(|this, _, _, cx| save_preset(&this.core, cx))));
+        let presets = div().flex().flex_col().gap(px(6.0)).children(preset_cards(&self.core, cx)).child(div().flex().mt(px(6.0)).child(button("save", "Save this sound").icon("plus").click(cx.listener(|this, _, _, cx| save_preset(&this.core, cx)))));
         let sleep = player.sleep_label().unwrap_or_else(|| "Off".into());
         let core = self.core.clone();
         let dials = |list: &[Dial]| list.iter().filter_map(|d| self.dial(*d, cx)).collect::<Vec<_>>();
         vec![
-            group("Presets", cx).child(presets),
-            group("Equalizer", cx)
-                .child(div().p(px(16.0)).rounded(px(10.0)).bg(t.text.opacity(0.022)).child(self.bands.clone()))
+            group("Presets").tall(6.0).child(panel().child(presets)),
+            group("Equalizer").tall(4.0)
+                .child(panel().child(self.bands.clone()))
                 .children(dials(&[Dial::Low, Dial::Mid, Dial::High])),
-            group("Effects", cx).children(dials(&[Dial::SpeedPitch, Dial::Speed, Dial::Pitch, Dial::Gain, Dial::Reverb, Dial::Echo, Dial::Distortion])),
-            group("HQ enhancer", cx)
+            group("Effects").children(dials(&[Dial::SpeedPitch, Dial::Speed, Dial::Pitch, Dial::Gain, Dial::Reverb, Dial::Echo, Dial::Distortion])),
+            group("HQ enhancer")
                 .child(row("Enhance the sound", "Adds clarity and depth while the song plays", cx).child(switch("hq", hq_on, cx).on_click(move |_, _, cx| {
                     core.player.update(cx, |p, cx| {
                         p.apply_sound(cx, |p| p.hq_on = !hq_on);
@@ -1037,8 +1250,8 @@ impl SettingsPage {
                     }))))
                     .children(dials(&[Dial::Vocal, Dial::Air, Dial::Bass]))
                 }),
-            group("Sleep timer", cx).child(row("Stop the music", sleep, cx).child(button("sleep", "Set").icon("clock").click(|event, _, cx| super::bar::sleep_menu(event.position(), cx)))),
-            group("Keep", cx).child(self.flag(
+            group("Sleep timer").child(row("Stop the music", sleep, cx).child(button("sleep", "Set").icon("clock").click(|event, _, cx| super::bar::sleep_menu(event.position(), cx)))),
+            group("Keep").child(self.flag(
                 "riff_persist_sound_settings",
                 false,
                 "Save sound settings",
@@ -1072,31 +1285,33 @@ impl SettingsPage {
         open_menu(event.position(), choices.collect(), cx);
     }
 
-    fn playback(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn playback(&self, cx: &mut Context<Self>) -> Vec<Group> {
+        let fading = crate::plugins::all(cx).read(cx).crossfade().map(|p| p.name.clone());
         let device = self.core.store.read(cx).text("riff_audio_output_device");
         let device = self.outputs.iter().find(|(id, _)| id == device).map_or("System default".to_string(), |(_, name)| name.clone());
         vec![
-            group("Songs", cx)
+            group("Songs")
                 .child(self.flag("riff_audio_normalize", false, "Same loudness for every song", "Turns loud songs down and quiet songs up", |core, _, cx| {
                     core.player.update(cx, |p, cx| p.apply_options(cx))
                 }, cx)),
-            group("Between songs", cx)
-                .children(self.dial(Dial::Crossfade, cx))
+            group("Between songs")
+                .map(|d| match &fading {
+                    Some(name) => d.child(row("Crossfade", format!("Handled by the plugin {name}"), cx).child(button("fade-plugin", "Plugin settings").click(cx.listener(|this, _, _, cx| this.open(Tab::Plugins, cx))))),
+                    None => d.children(self.dial(Dial::Crossfade, cx)),
+                })
                 .child(self.flag("riff_autoplay", true, "Keep playing similar songs", "When the queue ends, Riff adds songs like the last one", |_, _, _| {}, cx)),
-            group("Output", cx).child(
+            group("Output").child(
                 row("Audio output device", device, cx).child(button("output", "Change").off(self.outputs.is_empty()).click(cx.listener(|this, e, _, cx| this.pick_output(e, cx)))),
             ),
         ]
     }
 
-    fn look(&self, cx: &mut Context<Self>) -> Vec<Div> {
-        const MODES: &[(&str, &str)] = &[("dark", "Dark"), ("light", "Light")];
+    fn look(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
         let own = self.core.store.read(cx).text("riff_theme_accent").to_string();
         let swatches = div()
             .flex()
             .flex_wrap()
-            .justify_end()
             .items_center()
             .gap(px(8.0))
             .children(ACCENTS.map(|color| {
@@ -1108,12 +1323,13 @@ impl SettingsPage {
                     .flex()
                     .items_center()
                     .justify_center()
-                    .size(px(26.0))
+                    .size(px(34.0))
                     .rounded_full()
-                    .bg(rgb(color))
+                    .border_2()
+                    .border_color(if on { t.text } else { gpui::transparent_black() })
                     .cursor_pointer()
                     .hover(|s| s.opacity(0.8))
-                    .when(on, |d| d.child(icon("check", 15.0).text_color(rgb(0x15131f))))
+                    .child(div().size(px(24.0)).rounded_full().bg(rgb(color)))
                     .on_click(move |_, _, cx| {
                         core.store.update(cx, |s, cx| s.set("riff_theme_accent", &hex, cx));
                         refresh_theme(&core, cx);
@@ -1131,30 +1347,86 @@ impl SettingsPage {
                 }, cx);
             })));
         vec![
-            group("Colors", cx)
-                .child(row("Theme mode", "", cx).child(self.options("riff_theme_mode", if t.dark { "dark" } else { "light" }, MODES, refresh_theme, cx)))
-                .child(row("Accent color", "Buttons, sliders and the playing song", cx).flex_col().items_start().child(swatches)),
+            group("Mode").tall(2.0).child(panel().child(div().flex().gap(px(14.0)).children([(true, "Dark"), (false, "Light")].map(|(dark, name)| self.preview(dark, name, cx))))),
+            group("Accent color").child(panel().gap(px(10.0)).child(div().text_size(px(13.0)).text_color(t.muted).child("Buttons, sliders and the playing song")).child(swatches)),
+            self.themes(cx),
         ]
     }
 
-    fn interface(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn preview(&self, dark: bool, name: &'static str, cx: &App) -> impl IntoElement + use<> {
+        let now = theme(cx);
+        let t = Theme::build(dark, parse_color(self.core.store.read(cx).text("riff_theme_accent")));
+        let (on, core) = (now.dark == dark, self.core.clone());
+        let bar = |w: f32, h: f32, color: gpui::Hsla| div().flex_none().w(px(w)).h(px(h)).rounded(px(h / 2.0)).bg(color);
+        let line = |w: f32| div().flex().items_center().gap(px(7.0)).child(div().flex_none().size(px(16.0)).rounded(px(4.0)).bg(t.active)).child(bar(w, 5.0, t.muted));
+        div()
+            .id(name)
+            .flex()
+            .flex_col()
+            .flex_1()
+            .gap(px(9.0))
+            .cursor_pointer()
+            .child(
+                div()
+                    .flex()
+                    .gap(px(7.0))
+                    .h(px(132.0))
+                    .p(px(8.0))
+                    .rounded(px(12.0))
+                    .overflow_hidden()
+                    .bg(t.window)
+                    .border_2()
+                    .border_color(if on { now.text } else { now.text.opacity(0.1) })
+                    .child(div().flex().flex_col().flex_none().w(px(74.0)).gap(px(8.0)).p(px(8.0)).rounded(px(7.0)).bg(t.card).children([30.0, 38.0, 24.0].map(line)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .flex_1()
+                            .justify_between()
+                            .p(px(10.0))
+                            .rounded(px(7.0))
+                            .bg(t.panel)
+                            .child(div().flex().flex_col().gap(px(7.0)).child(bar(76.0, 8.0, t.text)).child(bar(116.0, 5.0, t.muted)))
+                            .child(div().flex().items_center().gap(px(8.0)).child(div().size(px(20.0)).rounded_full().bg(t.accent)).child(div().flex_1().h(px(4.0)).rounded_full().bg(t.active).child(div().w(relative(0.55)).h_full().rounded_full().bg(t.accent)))),
+                    ),
+            )
+            .child(div().flex().items_center().gap(px(7.0)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(if on { now.text } else { now.muted }).child(name).when(on, |d| d.child(icon("check", 13.0).text_color(now.text))))
+            .on_click(move |_, _, cx| {
+                core.store.update(cx, |s, cx| s.set("riff_theme_mode", if dark { "dark" } else { "light" }, cx));
+                refresh_theme(&core, cx);
+            })
+    }
+
+    fn interface(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
         vec![
-            group("Window", cx)
+            group("Window")
                 .child(self.flag("riff_auto_mini_minimize", false, "Auto-show miniplayer on minimize", "It sits at the top of the screen and opens when you point at it", |_, _, _| {}, cx))
                 .child(self.flag("riff_stage_visualizer", true, "Visualizer in the full-screen player", "", |_, _, _| {}, cx)),
-            group("Keyboard shortcuts", cx).children(SHORTCUTS.map(|(keys, what)| {
-                row(what, "", cx).min_h(px(42.0)).child(div().px(px(9.0)).py(px(3.0)).rounded(px(6.0)).bg(t.raised).text_size(px(12.5)).child(keys))
-            })),
+            group("Keyboard shortcuts").tall(7.0).child(div().flex().flex_wrap().py(px(8.0)).children(SHORTCUTS.map(|(keys, what)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .w(relative(0.5))
+                    .h(px(36.0))
+                    .px(px(18.0))
+                    .text_size(px(13.5))
+                    .child(div().truncate().child(what))
+                    .child(div().flex().flex_none().gap(px(4.0)).children(keys.split(' ').map(|key| {
+                        div().flex().items_center().justify_center().min_w(px(24.0)).h(px(23.0)).px(px(7.0)).rounded(px(6.0)).border_1().border_color(t.text.opacity(0.1)).bg(t.text.opacity(0.05)).text_size(px(11.5)).font_weight(FontWeight::SEMIBOLD).child(key)
+                    })))
+            }))),
         ]
     }
 
-    fn advanced(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn advanced(&self, cx: &mut Context<Self>) -> Vec<Group> {
         const QUALITY: &[(&str, &str)] = &[("low", "Low"), ("medium", "Medium"), ("high", "High"), ("max", "Max")];
         let many = paths::startup_flag("multiInstance");
         let shortcut = launcher::info()["installed"] == true;
         vec![
-            group("Riff", cx)
+            group("Riff")
                 .child(row("Create app menu shortcut", if shortcut { "Added to your applications menu" } else { "Add Riff to your applications menu" }, cx).child(button("shortcut", if shortcut { "Add again" } else { "Create shortcut" }).click(cx.listener(|_, _, _, cx| {
                     let done = launcher::install();
                     toast(if done["ok"] == true { "Shortcut added".to_string() } else { done["error"].as_str().unwrap_or("Could not add it").to_string() }, cx);
@@ -1171,44 +1443,51 @@ impl SettingsPage {
         ]
     }
 
-    fn account(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn account(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
         let name = self.nickname(cx);
         let (old, core) = (name.clone(), self.core.clone());
         vec![
-            div()
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(20.0))
-                .h(px(110.0))
-                .px(px(16.0))
-                .mb(px(20.0))
-                .rounded(px(10.0))
-                .child(
-                    div().id("avatar").relative().cursor_pointer().child(face(72.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))),
-                )
-                .child(heading(name).text_size(px(28.0)))
-                .child(icon_button("rename", "edit").size(32.0, 15.0).tip("Change nickname").click(move |_, _, cx| {
-                    let core = core.clone();
-                    ask_text("Nickname", old.clone(), "Save", move |name, cx| core.store.update(cx, |s, cx| s.set("riff_user_nickname", name.trim(), cx)), cx)
-                }))
-                .child(div().flex_1())
-                .child(button("picture", "Change picture").look(Look::Accent).click(|_, _, cx| files::choose_avatar(cx)))
-                .when(!self.core.store.read(cx).text("riff_user_avatar").is_empty(), |d| d.child(button("no-picture", "Remove").click(|_, _, cx| files::set_avatar("", cx)))),
+            loose(
+                card(cx).child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(18.0))
+                        .p(px(20.0))
+                        .child(div().id("avatar").flex_none().cursor_pointer().child(face(76.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
+                        .child(
+                            div()
+                                .flex()
+                                .flex_col()
+                                .flex_1()
+                                .min_w_0()
+                                .gap(px(2.0))
+                                .child(
+                                    div().flex().items_center().gap(px(6.0)).child(div().truncate().text_size(px(24.0)).font_weight(FontWeight::BOLD).child(name)).child(icon_button("rename", "edit").size(30.0, 14.0).tip("Change nickname").click(move |_, _, cx| {
+                                        let core = core.clone();
+                                        ask_text("Nickname", old.clone(), "Save", move |name, cx| core.store.update(cx, |s, cx| s.set("riff_user_nickname", name.trim(), cx)), cx)
+                                    })),
+                                )
+                                .child(div().text_size(px(13.0)).text_color(t.muted).child("Your name and picture stay on this computer")),
+                        )
+                        .when(!self.core.store.read(cx).text("riff_user_avatar").is_empty(), |d| d.child(button("no-picture", "Remove").look(Look::Ghost).click(|_, _, cx| files::set_avatar("", cx))))
+                        .child(button("picture", "Change picture").click(|_, _, cx| files::choose_avatar(cx))),
+                ),
+            ),
             self.sharing(cx),
-            group("Riff account", cx)
+            group("Riff account")
                 .child(row("Export Riff account (.rfacc)", "Save your playlists, favorites, history, and settings to a file", cx).child(button("account-out", "Export").look(Look::Accent).click(|_, _, cx| files::export_account(cx))))
                 .child(row("Import Riff account (.rfacc)", "Restore your entire Riff account from a .rfacc backup file", cx).child(button("account-in", "Import").click(|_, _, cx| files::import_account(cx)))),
-            div()
+            loose(div()
                 .flex()
                 .px(px(6.0))
                 .text_size(px(13.0))
                 .text_color(t.muted)
                 .child("Riff made by rootless, support me:")
-                .child(div().id("support").ml(px(4.0)).cursor_pointer().text_color(t.accent).child("t.me/riffplayer").on_click(|_, _, cx| cx.open_url("https://t.me/riffplayer")))
+                .child(div().id("support").ml(px(4.0)).cursor_pointer().font_weight(FontWeight::SEMIBOLD).text_color(t.text).child("t.me/riffplayer").on_click(|_, _, cx| cx.open_url("https://t.me/riffplayer")))
                 .child(div().flex_1())
-                .child(format!("v{}", updater::VERSION)),
+                .child(format!("v{}", updater::VERSION))),
         ]
     }
 
@@ -1217,13 +1496,13 @@ impl SettingsPage {
         if name.is_empty() { "User".into() } else { name.into() }
     }
 
-    fn lyrics(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn lyrics(&self, cx: &mut Context<Self>) -> Vec<Group> {
         const SOURCES: &[(&str, &str)] =
             &[("auto", "Auto"), ("lrclib", "LRCLIB"), ("musixmatch", "Musixmatch"), ("kugou", "KuGou"), ("netease", "NetEase"), ("genius", "Genius")];
-        vec![group("Lists", cx).child(self.flag("riff_sp_table_cols", true, "Show table columns", "Album, plays and date added in playlists and liked songs, when there is room", |_, _, _| {}, cx)), group("Lyrics", cx).child(self.flag("riff_lyrics_fullscreen_only", true, "Show lyrics only in fullscreen mode", "Turn off to open them in the Now Playing panel too", |_, _, _| {}, cx)).child(row("Lyrics source", "Used from the next song on", cx).flex_col().items_start().child(self.options("riff_lyrics_source", "auto", SOURCES, |_, _| {}, cx).w_full().justify_start())).child(row("Translate into", "Turn translation on under the lyrics", cx).flex_col().items_start().child(self.options("riff_tr_lang", "en", LANGUAGES, |_, _| {}, cx).w_full().justify_start()))]
+        vec![group("Lists").child(self.flag("riff_sp_table_cols", true, "Show table columns", "Album, plays and date added in playlists and liked songs, when there is room", |_, _, _| {}, cx)), group("Lyrics").child(self.flag("riff_lyrics_fullscreen_only", true, "Show lyrics only in fullscreen mode", "Turn off to open them in the Now Playing panel too", |_, _, _| {}, cx)).child(row("Lyrics source", "Used from the next song on", cx).flex_col().items_start().child(self.options("riff_lyrics_source", "auto", SOURCES, |_, _| {}, cx))).child(row("Translate into", "Turn translation on under the lyrics", cx).flex_col().items_start().child(self.options("riff_tr_lang", "en", LANGUAGES, |_, _| {}, cx)))]
     }
 
-    fn library(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn library(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let bytes = |key: &str| self.sizes[key].as_u64().unwrap_or(0);
         let limit = storage::cache_limit()["limitGb"].as_u64().unwrap_or(5);
         let downloads = paths::resolve_download_dir().unwrap_or_else(paths::default_download_dir);
@@ -1250,7 +1529,7 @@ impl SettingsPage {
         let meter = |part: f64| div().h(px(8.0)).w_full().rounded_full().bg(t.active).child(div().h_full().when(part > 0.0, |d| d.min_w(px(3.0))).w(relative(part.clamp(0.0, 1.0) as f32)).rounded_full().bg(slot(0, t.dark)));
         let (disk, free) = (bytes("disk"), bytes("free"));
         let limits = [(1, "1 GB"), (5, "5 GB"), (10, "10 GB"), (0, "No limit")].map(|(gb, name)| {
-            chip(name, name, limit == gb, cx).on_click(cx.listener(move |_, _, _, cx| {
+            segment(name, name, limit == gb, cx).on_click(cx.listener(move |_, _, _, cx| {
                 storage::set_cache_limit(&json!(gb));
                 cx.notify();
             }))
@@ -1270,30 +1549,30 @@ impl SettingsPage {
             }, cx);
         });
         vec![
-            group("Used by Riff", cx).child(
-                panel(cx)
+            group("Used by Riff").tall(3.0).child(
+                panel()
                     .child(
                         div()
                             .flex()
                             .items_end()
                             .gap(px(14.0))
-                            .child(div().flex_1().child(heading(if self.sizes.is_null() { "Measuring…".to_string() } else { size(total) }).text_size(px(34.0))).child(div().text_color(t.muted).child(moved)))
+                            .child(div().flex_1().child(heading(if self.sizes.is_null() { "Measuring…".to_string() } else { size(total) }).text_size(px(34.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(moved)))
                             .child(button("clear", "Clear cache").click(clear)),
                     )
                     .child(segments(&parts, total))
                     .child(legend(&parts, |v| size(v as u64), t.muted)),
             ),
-            group("Size over time", cx).child(panel(cx).child(self.disk.clone())),
-            group("Limits", cx)
+            group("Size over time").tall(3.0).child(panel().child(self.disk.clone())),
+            group("Limits")
                 .child(
-                    panel(cx)
-                        .child(div().flex().items_center().child(div().flex_1().child(div().text_size(px(15.5)).child("Cache limit")).child(div().text_color(t.muted).child(room))).child(div().flex().gap(px(6.0)).children(limits)))
+                    panel()
+                        .child(div().flex().items_center().child(div().flex_1().child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("Cache limit")).child(div().text_size(px(13.0)).text_color(t.muted).child(room))).child(segmented(cx).children(limits)))
                         .when(limit > 0, |d| d.child(meter(kept as f64 / (limit as f64 * 1e9)))),
                 )
                 .when(disk > 0, |d| {
-                    d.child(panel(cx).child(div().child(div().text_size(px(15.5)).child("This disk")).child(div().text_color(t.muted).child(format!("{} free of {}", size(free), size(disk))))).child(meter(1.0 - free as f64 / disk as f64)))
+                    d.child(panel().child(div().child(div().text_size(px(14.5)).font_weight(FontWeight::MEDIUM).child("This disk")).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} free of {}", size(free), size(disk))))).child(meter(1.0 - free as f64 / disk as f64)))
                 }),
-            group("Your music", cx)
+            group("Your music")
                 .child(
                     row("Songs on this computer", "They show up in My files", cx)
                         .child(button("files", "Add files").click(|_, _, cx| files::add_music(false, cx)))
@@ -1304,7 +1583,7 @@ impl SettingsPage {
                         .child(button("in", "Import").click(|_, _, cx| files::import_playlists(cx)))
                         .child(button("out", "Export").click(|_, _, cx| files::export_playlists(cx))),
                 ),
-            group("Folders", cx)
+            group("Folders")
                 .child(row("Download format", "", cx).child(self.options("riff_download_format", "mp3", FORMATS, |_, _| {}, cx)))
                 .child(
                     row("Download folder", downloads.display().to_string(), cx)
@@ -1315,7 +1594,7 @@ impl SettingsPage {
                         .child(button("choose", "Change").click(choose)),
                 )
                 .child(row("Music folder", paths::DATA_DIR.display().to_string(), cx).child(button("data", "Open").click(|_, _, cx| cx.open_with_system(&paths::DATA_DIR)))),
-            group("Tools", cx).child(row("Required tools", format!("yt-dlp {}, ffmpeg {}", ready("ytDlp"), ready("ffmpeg")), cx)),
+            group("Tools").child(row("Required tools", format!("yt-dlp {}, ffmpeg {}", ready("ytDlp"), ready("ffmpeg")), cx)),
         ]
     }
 
@@ -1361,7 +1640,7 @@ impl SettingsPage {
         .detach();
     }
 
-    fn connections(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn connections(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let store = self.core.store.read(cx);
         let linked = !store.text("riff_lastfm_sk").is_empty();
         let keyed = !store.text("riff_lastfm_apikey").is_empty() && !store.text("riff_lastfm_apisecret").is_empty();
@@ -1378,23 +1657,14 @@ impl SettingsPage {
         let state = if linked { format!("Connected as {user}") } else if keyed { "Not connected".into() } else { "Add your Last.fm API key and secret first".into() };
         let core = self.core.clone();
         vec![
-            group("Import", cx).child(
+            group("Import").child(
                 row("Playlist from a link", "Spotify, Apple Music, YouTube, SoundCloud, Deezer, Yandex Music, VK, TikTok", cx).child(button("link", "Import").look(Look::Accent).click(|_, _, cx| actions::import_link(cx))),
             ),
-            group("Discord", cx)
-                .child(row("Show what you play", "Discord has to be running on this computer", cx).child(switch("discord", on, cx).on_click(cx.listener(move |this, _, _, cx| {
-                    {
-                        let _guard = net::runtime().enter();
-                        storage::set_discord_enabled(!on);
-                        discord::set_enabled(!on);
-                    }
-                    this.core.store.update(cx, |s, cx| s.set_flag("riff_discord_rpc", !on, cx));
-                    this.core.player.update(cx, |p, cx| p.presence(cx));
-                    cx.notify();
-                }))))
+            group("Discord")
+                .child(row("Show what you play", "Discord has to be running on this computer", cx).child(switch("discord", on, cx).on_click(cx.listener(move |this, _, _, cx| this.share_song(!on, cx)))))
                 .child(self.flag("riff_discord_artist_status", true, "Show the artist in your status", "", again, cx))
                 .child(self.flag("riff_discord_rpc_source_icon", true, "Show where the song comes from", "", again, cx)),
-            group("Last.fm", cx)
+            group("Last.fm")
                 .child(
                     row("Account", state, cx)
                         .when(!linked, |d| {
@@ -1415,7 +1685,7 @@ impl SettingsPage {
         ]
     }
 
-    fn memory(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn memory(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
         let bytes = |key: &str| self.memory[key].as_u64().unwrap_or(0);
         let (total, used, whole) = (bytes("total"), bytes("systemUsed"), bytes("systemTotal").max(1));
@@ -1429,27 +1699,27 @@ impl SettingsPage {
         };
         let (average, peak) = (stat("Average", ram.average()), stat("Peak", ram.peak()));
         vec![
-            group("Used by Riff", cx)
+            group("Used by Riff").tall(5.0)
                 .child(
-                    panel(cx)
+                    panel()
                         .child(
                             div()
                                 .flex()
                                 .items_end()
                                 .gap(px(28.0))
-                                .child(div().flex_1().child(heading(size(total)).text_size(px(34.0))).child(div().text_color(t.muted).child(format!("{:.1}% of this computer's memory", total as f64 / whole as f64 * 100.0))))
+                                .child(div().flex_1().child(heading(size(total)).text_size(px(34.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{:.1}% of this computer's memory", total as f64 / whole as f64 * 100.0))))
                                 .child(average)
                                 .child(peak),
                         )
                         .child(self.ram.clone()),
                 )
-                .child(panel(cx).child(segments(&parts, total)).child(legend(&parts, |v| size(v as u64), t.muted))),
-            group("This computer", cx).child(
-                panel(cx)
-                    .child(div().child(heading(format!("{:.0}% in use", used as f64 / whole as f64 * 100.0)).text_size(px(22.0))).child(div().text_color(t.muted).child(format!("{} of {}, all programs together", size(used), size(whole)))))
+                .child(panel().child(segments(&parts, total)).child(legend(&parts, |v| size(v as u64), t.muted))),
+            group("This computer").tall(3.0).child(
+                panel()
+                    .child(div().child(heading(format!("{:.0}% in use", used as f64 / whole as f64 * 100.0)).text_size(px(22.0))).child(div().text_size(px(13.0)).text_color(t.muted).child(format!("{} of {}, all programs together", size(used), size(whole)))))
                     .child(self.computer.clone()),
             ),
-            group("Free memory", cx).child(row("Clear the RAM cache", "Drops pictures that are not on screen. They load again when needed.", cx).child(button("free", "Clear").click(cx.listener(|_, _, _, cx| {
+            group("Free memory").child(row("Clear the RAM cache", "Drops pictures that are not on screen. They load again when needed.", cx).child(button("free", "Clear").click(cx.listener(|_, _, _, cx| {
                 let before = pictures::held(cx);
                 pictures::trim(0, cx);
                 let freed = before.saturating_sub(pictures::held(cx));
@@ -1489,7 +1759,7 @@ impl SettingsPage {
         })
     }
 
-    fn about(&self, cx: &mut Context<Self>) -> Vec<Div> {
+    fn about(&self, cx: &mut Context<Self>) -> Vec<Group> {
         let t = theme(cx);
         let link = |id: &'static str, label: &'static str, url: &'static str| button(id, label).click(move |_, _, cx| cx.open_url(url));
         let rust: gpui::Hsla = rgb(0xfa6b1f).into();
@@ -1501,22 +1771,23 @@ impl SettingsPage {
                 .flex_1()
                 .min_w(px(170.0))
                 .gap(px(4.0))
-                .p(px(16.0))
+                .p(px(14.0))
                 .rounded(px(10.0))
-                .bg(t.text.opacity(0.022))
-                .child(div().text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(name))
-                .child(div().text_size(px(14.0)).text_color(t.muted).child(what))
+                .bg(t.text.opacity(0.04))
+                .child(div().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(name))
+                .child(div().text_size(px(13.0)).text_color(t.muted).child(what))
         };
         vec![
-            div()
+            loose(div()
                 .flex()
                 .flex_none()
                 .items_center()
                 .gap(px(22.0))
-                .mb(px(20.0))
                 .p(px(24.0))
                 .rounded(px(14.0))
-                .bg(gpui::linear_gradient(100.0, gpui::linear_color_stop(rust.opacity(0.24), 0.0), gpui::linear_color_stop(rust.opacity(0.03), 1.0)))
+                .border_1()
+                .border_color(rust.opacity(0.22))
+                .bg(rust.opacity(0.1))
                 .child(logo(92.0))
                 .child(
                     div()
@@ -1528,9 +1799,9 @@ impl SettingsPage {
                         .child(heading("Riff").text_size(px(36.0)))
                         .child(div().text_size(px(15.5)).text_color(t.text.opacity(0.8)).child("A light, fast music player for YouTube Music, SoundCloud and your own files."))
                         .child(div().flex().flex_wrap().gap(px(7.0)).mt(px(4.0)).child(pill(format!("Version {}", updater::VERSION).into())).child(pill("Open source, AGPL 3.0".into()))),
-                ),
-            group("The project", cx)
-                .child(div().mb(px(8.0)).text_size(px(15.5)).line_height(px(23.0)).child("Riff began as an Electron app. This version is rebuilt from scratch in Rust, with no browser inside. In our tests it used about a quarter of the memory."))
+                )),
+            group("The project").tall(2.0).child(panel()
+                .child(div().text_size(px(14.5)).line_height(px(22.0)).child("Riff began as an Electron app. This version is rebuilt from scratch in Rust, with no browser inside. In our tests it used about a quarter of the memory."))
                 .child(
                     div()
                         .flex()
@@ -1539,8 +1810,8 @@ impl SettingsPage {
                         .child(tile("Rust", "The language the whole app is written in"))
                         .child(tile("GPUI", "Draws the interface on your graphics card. Made for the Zed editor."))
                         .child(tile("Symphonia", "Decodes the music for Riff's own sound engine")),
-                ),
-            group("Made by", cx)
+                )),
+            group("Made by")
                 .child(row("arZenox", "Built the Rust version", cx).child(link("arzenox", "GitHub", "https://github.com/arzenoxw8/riff-rust-port")).child(link("problem", "Report a problem", "https://github.com/arzenoxw8/riff-rust-port/issues")))
                 .child(
                     row("rootless", "Created the original Riff, its design and its idea", cx)
@@ -1548,82 +1819,278 @@ impl SettingsPage {
                         .child(link("rootless", "Telegram", "https://t.me/riffplayer"))
                         .child(link("coffee", "Buy a coffee", "https://ko-fi.com/rootlesszen")),
                 ),
-            group("Updates", cx).child(self.update_row(cx)),
-            group("Help", cx)
+            group("Updates").child(self.update_row(cx)),
+            group("Help")
                 .child(row("Diagnostics", "Copy details to include in a bug report", cx).child(button("copy", "Copy").click(|_, _, cx| files::copy_diagnostics(cx))))
                 .child(row("Logs", "Open the folder that holds the log files", cx).child(button("logs", "Open folder").click(|_, _, cx| cx.open_with_system(&logger::dir())))),
         ]
     }
 
-    fn menu(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn share_song(&self, on: bool, cx: &mut Context<Self>) {
+        {
+            let _guard = net::runtime().enter();
+            storage::set_discord_enabled(on);
+            discord::set_enabled(on);
+        }
+        self.core.store.update(cx, |s, cx| s.set_flag("riff_discord_rpc", on, cx));
+        self.core.player.update(cx, |p, cx| p.presence(cx));
+        cx.notify();
+    }
+
+    fn bar(&self, room: f32, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let t = theme(cx);
-        let wanted = self.find.read(cx).text().trim().to_lowercase();
-        let account = self.tab == Tab::Account;
-        let entry = |id: SharedString, on: bool| {
-            div()
-                .id(id)
-                .flex()
-                .flex_none()
-                .items_center()
-                .gap(px(9.0))
-                .px(px(11.0))
-                .rounded(px(8.0))
-                .cursor_pointer()
-                .text_size(px(16.0))
-                .font_weight(FontWeight::MEDIUM)
-                .map(|d| if on { d.bg(t.accent).text_color(t.on_accent) } else { d.hover(|s| s.bg(t.hover)) })
-        };
-        let list: Vec<AnyElement> = if wanted.is_empty() {
-            TABS.iter()
-                .map(|&(tab, name, symbol)| {
-                    let on = self.tab == tab;
-                    entry(name.into(), on)
-                        .h(px(34.0))
-                        .child(icon(symbol, 16.0).text_color(if on { t.on_accent } else { t.text }))
-                        .child(div().truncate().child(name))
-                        .on_click(cx.listener(move |this, _, _, cx| this.open(tab, cx)))
-                        .into_any_element()
-                })
-                .collect()
-        } else {
-            PLACES
-                .iter()
-                .filter(|(name, _)| name.to_lowercase().contains(&wanted))
-                .map(|&(name, tab)| entry(name.into(), false).py(px(7.0)).text_size(px(14.0)).child(name).on_click(cx.listener(move |this, _, _, cx| this.open(tab, cx))).into_any_element())
-                .collect()
-        };
+        let tabs = std::iter::once((Tab::Home, "Settings", "settings", t.text)).chain(SECTIONS.iter().map(|s| (s.0, s.1, s.3, paint(s.4))));
+        let tabs: Vec<_> = tabs
+            .map(|(tab, name, symbol, color)| {
+                let on = self.tab == tab;
+                let part = ease((name, 7usize), if on { 1.0 } else { 0.0 }, 240, window, cx);
+                div()
+                    .id(name)
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(40.0))
+                    .px(px(11.0))
+                    .rounded_full()
+                    .cursor_pointer()
+                    .bg(if tab == Tab::Home { t.text.opacity(0.12 * part) } else { color.opacity(0.24 * part) })
+                    .hover(|s| s.bg(if on { color.opacity(0.24) } else { t.text.opacity(0.08) }))
+                    .child(icon(symbol, 18.0).text_color(t.text.opacity(0.62 + 0.38 * part)))
+                    .when(part > 0.0, |d| {
+                        d.child(div().flex_none().overflow_hidden().max_w(px(150.0 * part)).opacity(part).child(div().pl(px(9.0)).pr(px(4.0)).whitespace_nowrap().text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(name)))
+                    })
+                    .when(!on, |d| d.tooltip(tip(name)))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(tab, cx)))
+            })
+            .collect();
         div()
             .flex()
             .flex_none()
-            .flex_col()
-            .w(px(191.0))
-            .p(px(9.0))
+            .items_center()
+            .gap(px(12.0))
+            .px(px(22.0))
+            .pt(px(16.0))
+            .pb(px(12.0))
+            .child(div().id("tabs").flex().flex_1().min_w_0().gap(px(2.0)).overflow_x_scroll().children(tabs))
             .child(
                 div()
                     .flex()
                     .flex_none()
                     .items_center()
                     .gap(px(9.0))
-                    .h(px(34.0))
-                    .mt(px(5.0))
-                    .mb(px(10.0))
-                    .px(px(11.0))
-                    .rounded(px(8.0))
-                    .bg(t.text.opacity(0.03))
-                    .text_size(px(13.0))
-                    .child(icon("search", 16.0).text_color(t.text))
+                    .w(px(if room > 960.0 { 220.0 } else { 150.0 }))
+                    .h(px(38.0))
+                    .px(px(14.0))
+                    .rounded_full()
+                    .bg(t.text.opacity(0.07))
+                    .text_size(px(13.5))
+                    .child(icon("search", 15.0).text_color(t.muted))
                     .child(self.find.clone()),
             )
-            .child(div().id("tabs").flex().flex_col().flex_1().min_h_0().gap(px(4.0)).overflow_y_scroll().children(list))
-            .child(
-                entry("me".into(), account)
-                    .h(px(43.0))
-                    .child(face(27.0, cx))
-                    .child(div().min_w_0().child(div().truncate().text_size(px(15.5)).font_weight(FontWeight::SEMIBOLD).child(self.nickname(cx))).child(div().text_size(px(12.5)).child("Account")))
-                    .on_click(cx.listener(|this, _, _, cx| this.open(Tab::Account, cx))),
-            )
+    }
+
+    fn found(&self, wanted: &str, cx: &mut Context<Self>) -> AnyElement {
+        let t = theme(cx);
+        let list: Vec<_> = PLACES.iter().filter(|(name, tab)| name.to_lowercase().contains(wanted) || shown(*tab).1.to_lowercase().contains(wanted)).collect();
+        if list.is_empty() {
+            return crate::widgets::note("search", "Nothing found", "Try another word", cx).into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .children(list.into_iter().map(|&(name, tab)| {
+                let &(_, section, _, symbol, color) = shown(tab);
+                div()
+                    .id(name)
+                    .flex()
+                    .items_center()
+                    .gap(px(14.0))
+                    .h(px(58.0))
+                    .px(px(10.0))
+                    .rounded(px(15.0))
+                    .cursor_pointer()
+                    .hover(|s| s.bg(t.text.opacity(0.07)))
+                    .child(badge(symbol, 40.0, paint(color), cx))
+                    .child(div().flex_1().min_w_0().child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(name)).child(div().text_size(px(12.5)).text_color(t.muted).child(section)))
+                    .child(icon("right", 15.0).text_color(t.muted))
+                    .on_click(cx.listener(move |this, _, _, cx| this.open(tab, cx)))
+            }))
             .into_any_element()
     }
+
+    fn quick(&self, room: f32, cx: &mut Context<Self>) -> Div {
+        let store = self.core.store.read(cx);
+        let own = [
+            ("Same loudness", "For every song", "volume", store.flag("riff_audio_normalize", false)),
+            ("Endless music", "Adds similar songs", "radio", store.flag("riff_autoplay", true)),
+            ("Cover colors", "Behind the window", "palette", store.flag("riff_adv_cover_bg", true)),
+            ("Discord status", "Shows your song", "nav-links", storage::discord_enabled()),
+        ];
+        let cols = if room > 860.0 { 4.0 } else { 2.0 };
+        let wide = ((room - 12.0 * (cols - 1.0)) / cols).floor();
+        div().flex().flex_wrap().gap(px(12.0)).children(own.into_iter().enumerate().map(|(at, (name, what, symbol, on))| {
+            hover(("quick", at), move |part, window, cx| {
+                let t = theme(cx);
+                let lit = ease(("lit", at), if on { 1.0 } else { 0.0 }, 240, window, cx);
+                let front = if lit > 0.5 { t.on_accent } else { t.text };
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(13.0))
+                    .w(px(wide))
+                    .h(px(76.0))
+                    .px(px(16.0))
+                    .rounded(px(22.0 + 8.0 * lit))
+                    .cursor_pointer()
+                    .bg(t.card.blend(t.text.opacity(0.05 + 0.05 * part)).blend(t.accent.opacity(lit * (1.0 - 0.1 * part))))
+                    .text_color(front)
+                    .child(icon(symbol, 23.0).text_color(front))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(name))
+                            .child(div().truncate().text_size(px(12.5)).text_color(front.opacity(0.7)).child(if on { what } else { "Off" })),
+                    )
+            })
+            .click(cx.listener(move |this, _, _, cx| {
+                let core = this.core.clone();
+                match at {
+                    0 => {
+                        core.store.update(cx, |s, cx| s.set_flag("riff_audio_normalize", !on, cx));
+                        core.player.update(cx, |p, cx| p.apply_options(cx));
+                    }
+                    1 => core.store.update(cx, |s, cx| s.set_flag("riff_autoplay", !on, cx)),
+                    2 => {
+                        core.store.update(cx, |s, cx| s.set_flag("riff_adv_cover_bg", !on, cx));
+                        cx.refresh_windows();
+                    }
+                    _ => this.share_song(!on, cx),
+                }
+            }))
+        }))
+    }
+
+    fn person(&self, room: f32, cx: &mut Context<Self>) -> Div {
+        let store = self.core.store.read(cx);
+        let picture = self.core.player.read(cx).current.as_ref().or(store.history.first()).map(|s| s.cover()).unwrap_or_default();
+        let t = theme(cx);
+        let stat = |number: usize, name: &'static str| {
+            div().flex().flex_col().items_center().min_w(px(84.0)).child(heading(number.to_string()).text_size(px(23.0))).child(div().text_size(px(12.5)).text_color(gpui::white().opacity(0.7)).child(name))
+        };
+        let stats = [stat(store.favorites.len(), "liked"), stat(store.playlists.len(), "playlists"), stat(store.history.len(), "played")];
+        div()
+            .relative()
+            .flex()
+            .items_center()
+            .gap(px(20.0))
+            .h(px(148.0))
+            .px(px(28.0))
+            .rounded(px(24.0))
+            .overflow_hidden()
+            .text_color(gpui::white())
+            .bg(if picture.is_empty() { gpui::black().blend(t.accent.opacity(0.3)) } else { gpui::black() })
+            .child(div().absolute().inset_0().opacity(0.8).child(backdrop(picture, room, 148.0, 24.0, Paint::Haze)))
+            .child(div().absolute().inset_0().rounded(px(24.0)).bg(gpui::black().opacity(0.3)))
+            .child(div().id("face").relative().flex_none().cursor_pointer().child(face(84.0, cx)).tooltip(tip("Change picture")).on_click(cx.listener(|_, _, _, cx| files::choose_avatar(cx))))
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_w_0()
+                    .child(heading(self.nickname(cx)).truncate().text_size(px(32.0)).line_height(px(42.0)))
+                    .child(div().text_size(px(14.0)).text_color(gpui::white().opacity(0.72)).child("Make Riff yours")),
+            )
+            .when(room > 720.0, |d| d.child(div().relative().flex().flex_none().children(stats)))
+    }
+
+    fn home(&self, room: f32, cx: &mut Context<Self>) -> AnyElement {
+        let bytes = |v: &Value| if v.is_null() { SharedString::from("…") } else { size(v["total"].as_u64().unwrap_or(0)).into() };
+        let (stored, held) = (bytes(&self.sizes), bytes(&self.memory));
+        let bands = self.core.player.read(cx).sound.bands;
+        let plugins = crate::plugins::all(cx).read(cx).list.len();
+        let cols = if room > 1000.0 { 4 } else if room > 700.0 { 3 } else { 2 };
+        let one = ((room - 12.0 * (cols - 1) as f32) / cols as f32).floor();
+        let tiles = SECTIONS.iter().enumerate().map(|(at, &(tab, name, about, symbol, color))| {
+            let big = cols == 4 && matches!(tab, Tab::Theme | Tab::Audio | Tab::About);
+            let wide = if big { one * 2.0 + 12.0 } else { one };
+            let figure = match tab {
+                Tab::Storage => Some(stored.clone()),
+                Tab::Memory => Some(held.clone()),
+                Tab::Plugins if plugins > 0 => Some(plugins.to_string().into()),
+                _ => None,
+            };
+            let color = paint(color);
+            hover(("section", at), move |part, _, cx| {
+                let t = theme(cx);
+                let art = match tab {
+                    Tab::Theme => div().absolute().right(px(22.0)).top(px(22.0)).flex().children(ACCENTS.iter().take(6).enumerate().map(|(i, c)| {
+                        div().size(px(34.0)).ml(px(if i == 0 { 0.0 } else { -14.0 + 8.0 * part })).rounded_full().border_2().border_color(t.card).bg(rgb(*c))
+                    })),
+                    Tab::Audio => div().absolute().right(px(24.0)).top(px(22.0)).h(px(58.0)).flex().items_end().gap(px(5.0)).children(bands.iter().enumerate().map(|(i, level)| {
+                        let sway = 0.22 * part * (i as f32 * 1.7 + part * 4.0).sin();
+                        div().w(px(8.0)).h(px(58.0 * ((level + 12.0) / 24.0 + sway).clamp(0.1, 1.0))).rounded_full().bg(color.opacity(0.6 + 0.4 * part))
+                    })),
+                    _ => div().absolute().right(px(16.0)).top(px(18.0 - 5.0 * part)).child(icon(symbol, 58.0 + 6.0 * part).text_color(color.opacity(0.24 + 0.3 * part))),
+                };
+                div()
+                    .relative()
+                    .flex()
+                    .flex_col()
+                    .justify_end()
+                    .w(px(wide))
+                    .h(px(136.0))
+                    .p(px(18.0))
+                    .rounded(px(22.0))
+                    .overflow_hidden()
+                    .cursor_pointer()
+                    .bg(t.card.blend(color.opacity(0.13 + 0.13 * part)))
+                    .child(art)
+                    .children(figure.map(|f| heading(f).absolute().left(px(18.0)).top(px(16.0)).text_size(px(24.0))))
+                    .child(heading(name).relative().text_size(px(17.0)))
+                    .child(div().relative().truncate().text_size(px(12.5)).text_color(t.text.opacity(0.68)).child(about))
+            })
+            .click(cx.listener(move |this, _, _, cx| this.open(tab, cx)))
+            .into_any_element()
+        });
+        let tiles = div().flex().flex_wrap().gap(px(12.0)).children(tiles.collect::<Vec<_>>());
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(14.0))
+            .child(rise("person", 0, self.person(room, cx)))
+            .child(rise("quick", 1, self.quick(room, cx)))
+            .child(rise("sections", 2, tiles))
+            .into_any_element()
+    }
+}
+
+fn badge(symbol: &'static str, size: f32, color: gpui::Hsla, cx: &App) -> Div {
+    let t = theme(cx);
+    div().flex().flex_none().items_center().justify_center().size(px(size)).rounded(px(size * 0.3)).bg(t.card.blend(color.opacity(0.3))).child(icon(symbol, size * 0.48).text_color(t.text))
+}
+
+fn banner(section: &'static Section, cx: &App) -> Div {
+    let t = theme(cx);
+    let &(_, name, about, symbol, color) = section;
+    let color = paint(color);
+    let back = t.card.blend(color.opacity(0.3));
+    div()
+        .relative()
+        .flex()
+        .flex_none()
+        .flex_col()
+        .justify_end()
+        .h(px(124.0))
+        .mb(px(26.0))
+        .p(px(24.0))
+        .rounded(px(24.0))
+        .overflow_hidden()
+        .bg(gpui::linear_gradient(90.0, gpui::linear_color_stop(back, 0.0), gpui::linear_color_stop(t.card.blend(color.opacity(0.08)), 1.0)))
+        .child(div().absolute().right(px(34.0)).top(px(14.0)).child(icon(symbol, 96.0).text_color(color.opacity(0.5))))
+        .child(heading(name).relative().text_size(px(32.0)).line_height(px(42.0)))
+        .child(div().relative().text_size(px(14.0)).text_color(t.text.opacity(0.74)).child(about))
 }
 
 pub fn face(size: f32, cx: &App) -> Div {
@@ -1634,79 +2101,54 @@ pub fn face(size: f32, cx: &App) -> Div {
     if !picture.is_empty() {
         return circle.child(crate::pictures::portrait(picture, size));
     }
-    let deep = gpui::Hsla { h: (t.accent.h + 0.09).fract(), l: t.accent.l * 0.62, ..t.accent };
     let initial = store.text("riff_user_nickname").trim().chars().next().map(|c| c.to_uppercase().to_string());
-    circle
-        .bg(gpui::linear_gradient(150.0, gpui::linear_color_stop(t.accent, 0.0), gpui::linear_color_stop(deep, 1.0)))
-        .text_color(gpui::white())
-        .map(|d| match initial {
-            Some(letter) => d.child(div().font_family(crate::assets::display_font()).text_size(px(size * 0.42)).line_height(px(size)).font_weight(FontWeight::BOLD).child(letter)),
-            None => d.child(icon("user", size * 0.52).text_color(gpui::white())),
-        })
+    circle.bg(t.raised.blend(t.text.opacity(0.1))).text_color(t.text).map(|d| match initial {
+        Some(letter) => d.child(div().text_size(px(size * 0.44)).line_height(px(size)).font_weight(FontWeight::SEMIBOLD).child(letter)),
+        None => d.child(icon("user", size * 0.5).text_color(t.text)),
+    })
 }
 
 impl Render for SettingsPage {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.audio {
             return self.popover(cx);
         }
-        let t = theme(cx);
-        let (name, body) = match self.tab {
-            Tab::Interface => ("Interface", self.interface(cx)),
-            Tab::Theme => ("Theme", self.look(cx)),
-            Tab::Banners => ("Banners", self.banners(cx)),
-            Tab::Tracks => ("Tracks", self.playback(cx).into_iter().chain(self.lyrics(cx)).collect()),
-            Tab::Links => ("Integrations", self.connections(cx)),
-            Tab::Storage => ("Storage", self.library(cx)),
-            Tab::Memory => ("Memory (RAM)", self.memory(cx)),
-            Tab::About => ("About", self.about(cx)),
-            Tab::Advanced => ("Advanced", self.advanced(cx)),
-            Tab::Themes => ("Custom themes", vec![self.themes(cx)]),
-            Tab::Account => ("Account", self.account(cx)),
-            Tab::Audio => ("Audio", self.sound(cx)),
+        let room = super::shell::room(window, cx) - 52.0;
+        let wanted = self.find.read(cx).text().trim().to_lowercase();
+        let groups = match self.tab {
+            Tab::Home => Vec::new(),
+            Tab::Interface => self.interface(cx),
+            Tab::Theme => self.look(cx),
+            Tab::Banners => self.banners(cx),
+            Tab::Tracks => self.playback(cx).into_iter().chain(self.lyrics(cx)).collect(),
+            Tab::Links => self.connections(cx),
+            Tab::Storage => self.library(cx),
+            Tab::Memory => self.memory(cx),
+            Tab::About => self.about(cx),
+            Tab::Advanced => self.advanced(cx),
+            Tab::Plugins | Tab::Converter => {
+                let converting = self.tab == Tab::Converter;
+                self.addons.update(cx, |a, _| a.converting = converting);
+                vec![loose(self.addons.clone())]
+            }
+            Tab::Account => self.account(cx),
+            Tab::Audio => self.sound(cx),
+        };
+        let body = if !wanted.is_empty() {
+            self.found(&wanted, cx)
+        } else if self.tab == Tab::Home {
+            self.home(room, cx)
+        } else {
+            let page = div().w_full().when(self.tab != Tab::About, |d| d.child(banner(shown(self.tab), cx))).child(columns(groups, room > 1060.0));
+            let slide = Animation::new(Duration::from_millis(260)).with_easing(gpui::ease_out_quint());
+            page.with_animation(("page", self.tab as usize), slide, |page, part| page.opacity(part).pt(px(16.0 * (1.0 - part)))).into_any_element()
         };
         div()
-            .relative()
             .flex()
+            .flex_col()
             .size_full()
-            .child(self.menu(cx))
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .flex_1()
-                    .min_w_0()
-                    .h_full()
-                    .bg(t.text.opacity(0.008))
-                    .child(div().flex_none().px(px(24.0)).pt(px(26.0)).pb(px(14.0)).text_size(px(18.0)).font_weight(FontWeight::SEMIBOLD).text_color(t.text.opacity(0.7)).child(name))
-                    .child(div().id(name).flex_1().min_h_0().overflow_y_scroll().pl(px(24.0)).pr(px(72.0)).pb(px(20.0)).child(div().flex().flex_col().max_w(px(900.0)).children(body))),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .top(px(18.0))
-                    .right(px(18.0))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(4.0))
-                    .child(
-                        div()
-                            .id("shut")
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .size(px(32.0))
-                            .rounded_full()
-                            .border_1()
-                            .border_color(t.muted)
-                            .cursor_pointer()
-                            .hover(|s| s.bg(t.hover))
-                            .child(icon("close", 13.0).text_color(t.text))
-                            .on_click(|_, _, cx| super::shell(cx, |s, cx| s.shut_settings(cx))),
-                    )
-                    .child(div().text_size(px(9.0)).font_weight(FontWeight::BOLD).text_color(t.muted).child("ESC")),
-            )
+            .child(self.bar(room, window, cx))
+            .child(div().id(("body", self.tab as usize)).flex_1().min_h_0().overflow_y_scroll().px(px(26.0)).pt(px(6.0)).pb(px(24.0)).child(body))
             .into_any_element()
     }
 }

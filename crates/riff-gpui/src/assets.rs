@@ -2,6 +2,7 @@ use gpui::{App, AssetSource, Result, SharedString};
 use riff_core::net::Request;
 use std::borrow::Cow;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{PoisonError, RwLock};
 
 macro_rules! icons {
     ($($name:literal)*) => {
@@ -14,7 +15,7 @@ macro_rules! icons {
 }
 
 icons! {
-    "add" "added" "folder-fill" "fx-effects" "fx-enhance" "fx-eq" "fx-reset" "fx-sleep" "fx-tempo" "src-soundcloud" "src-youtube" "src-ytmusic" "mic" "nav-about" "nav-banners" "nav-advanced" "nav-interface" "nav-links" "nav-memory" "nav-storage" "nav-theme" "nav-tracks" "person" "play-circle"
+    "add" "added" "folder-fill" "fx-effects" "fx-enhance" "fx-eq" "fx-reset" "fx-sleep" "fx-tempo" "src-soundcloud" "src-youtube" "src-ytmusic" "mic" "nav-about" "nav-banners" "nav-advanced" "nav-interface" "nav-links" "nav-memory" "nav-storage" "nav-theme" "nav-tracks" "nav-plugins" "nav-convert" "chart" "notch-left" "notch-right" "person" "play-circle"
     "add-list" "audio" "check" "clock" "close" "collapse" "create" "devices" "disc" "dots" "down" "download" "edit" "flame" "folder" "heart" "heart-fill" "history" "home" "info"
     "left" "left-fill" "library" "link" "lyrics" "maximize" "memory" "mini" "minimize" "more" "more-up" "mute" "new-list" "next" "note" "palette" "panel" "pause"
     "pin" "play" "play-next" "plus" "presets" "prev" "queue" "radio" "repeat" "repeat-one" "right" "right-fill" "save-preset" "search" "settings" "shuffle"
@@ -25,6 +26,10 @@ pub struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if let Some(height) = path.strip_prefix("bar/").and_then(|h| h.parse::<u16>().ok()) {
+            let bar = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 4 {height}"><rect width="4" height="{height}" rx="2"/></svg>"#);
+            return Ok(Some(Cow::Owned(bar.into_bytes())));
+        }
         let found = path.strip_prefix("icons/").and_then(|p| p.strip_suffix(".svg")).and_then(icon);
         Ok(found.map(Cow::Borrowed))
     }
@@ -46,7 +51,26 @@ pub fn fonts(cx: &App) -> Result<()> {
 
 static DISPLAY: AtomicBool = AtomicBool::new(false);
 
-pub fn display_font() -> &'static str {
+static OWN: RwLock<Option<SharedString>> = RwLock::new(None);
+
+fn own_font() -> Option<SharedString> {
+    OWN.read().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+pub fn text_font() -> SharedString {
+    own_font().unwrap_or("Inter Display".into())
+}
+
+pub fn use_font(family: Option<SharedString>, cx: &mut App) {
+    *OWN.write().unwrap_or_else(PoisonError::into_inner) = family;
+    cx.refresh_windows();
+}
+
+pub fn display_font() -> SharedString {
+    own_font().unwrap_or_else(|| downloaded().into())
+}
+
+pub fn downloaded() -> &'static str {
     if DISPLAY.load(Ordering::Relaxed) { "Unbounded" } else { "Inter Display" }
 }
 

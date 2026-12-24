@@ -1,5 +1,5 @@
 use crate::net;
-use crate::sound::{Engine, Event, Hq, Input, Settings, Song as Sound};
+use crate::sound::{Blend, Engine, Event, Filter, Hq, Input, Settings, Song as Sound};
 use crate::store::{Store, now};
 use crate::track::{Song, Track};
 use gpui::{Context, Entity, EventEmitter, SharedString, Task};
@@ -80,6 +80,7 @@ pub struct Player {
     heard: Heard,
     last_tick: Instant,
     pub sleep: Option<Sleep>,
+    blend: Option<Blend>,
     work: Option<Task<()>>,
     prepare_work: Option<Task<()>>,
 }
@@ -286,6 +287,7 @@ impl Player {
             heard: Heard::default(),
             last_tick: Instant::now(),
             sleep: None,
+            blend: None,
             work: None,
             prepare_work: None,
         };
@@ -358,8 +360,32 @@ impl Player {
         let Some(engine) = &self.engine else { return };
         let store = self.store.read(cx);
         let fade = store.number("riff_crossfade").unwrap_or(0.0).clamp(0.0, 12.0);
-        engine.crossfade(if self.repeat == Repeat::One { 0.0 } else { fade });
+        let once = self.repeat == Repeat::One;
+        engine.crossfade(if once { 0.0 } else { fade });
+        engine.blend(self.blend.clone().filter(|_| !once));
         engine.normalize(store.flag("riff_audio_normalize", false));
+    }
+
+    pub fn choose_next(&mut self, song: &Track, cx: &mut Context<Self>) {
+        let Some(at) = self.queue.iter().position(|q| q.same(song)).filter(|at| self.shuffle && *at != self.index) else { return };
+        if self.order.get(self.place + 1) == Some(&at) {
+            return;
+        }
+        if let Some(old) = self.order.iter().position(|i| *i == at) {
+            self.order.remove(old);
+            self.place -= usize::from(old < self.place);
+        }
+        self.order.insert((self.place + 1).min(self.order.len()), at);
+        self.forget_next();
+        cx.notify();
+    }
+
+    pub fn use_plugins(&mut self, blend: Option<Blend>, filters: Vec<Filter>, cx: &mut Context<Self>) {
+        self.blend = blend;
+        if let Some(engine) = &self.engine {
+            engine.filters(filters);
+        }
+        self.apply_options(cx);
     }
 
     pub fn apply_sound(&mut self, cx: &mut Context<Self>, change: impl FnOnce(&mut Self)) {

@@ -126,6 +126,11 @@ impl Store {
         serde_json::from_str(self.text(key)).unwrap_or(Value::Null)
     }
 
+    pub fn starting(&self, prefix: &str) -> Map<String, Value> {
+        let read = |v: &Value| serde_json::from_str(v.as_str()?).ok();
+        self.values.iter().filter_map(|(k, v)| Some((k.strip_prefix(prefix)?.to_string(), read(v)?))).collect()
+    }
+
     pub fn set(&mut self, key: &str, value: impl ToString, cx: &mut Context<Self>) {
         let value = value.to_string();
         if self.values.get(key).and_then(Value::as_str) != Some(&value) {

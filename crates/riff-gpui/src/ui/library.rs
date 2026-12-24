@@ -2,6 +2,7 @@ use super::home::card;
 use super::{Core, Page, ask_text, core, go, open_menu};
 use crate::actions;
 use crate::store::Playlist;
+use crate::motion::{hover, rise};
 use crate::theme::theme;
 use crate::widgets::{Look, button, choice, heading, icon, icon_button, note};
 use gpui::{
@@ -58,8 +59,8 @@ impl Library {
             .id(("folder", at))
             .flex()
             .flex_col()
-            .rounded(px(14.0))
-            .bg(t.hover)
+            .rounded(px(18.0))
+            .bg(t.text.opacity(0.05))
             .child(
                 div()
                     .id("head")
@@ -95,23 +96,30 @@ pub fn new_playlist(cx: &mut App) {
     }, cx)
 }
 
-fn tile(symbol: &'static str, name: &'static str, detail: SharedString, pinned: bool, page: Page, cx: &App) -> AnyElement {
-    let t = theme(cx);
-    div()
-        .id(name)
-        .flex()
-        .flex_none()
-        .flex_col()
-        .w(px(160.0))
-        .p(px(8.0))
-        .rounded(px(10.0))
-        .cursor_pointer()
-        .hover(|s| s.bg(t.hover))
-        .child(super::sidebar::badge(symbol, 143.0, cx))
-        .child(div().mt(px(9.0)).truncate().text_size(px(16.5)).font_weight(gpui::FontWeight::MEDIUM).child(name))
-        .child(div().flex().items_center().gap(px(4.0)).text_size(px(14.0)).text_color(t.text.opacity(0.75)).when(pinned, |d| d.child(icon("pin", 11.0).text_color(t.accent))).child(detail))
-        .on_click(move |_, _, cx| go(page.clone(), cx))
-        .into_any_element()
+fn tile(symbol: &'static str, name: &'static str, detail: SharedString, page: Page) -> AnyElement {
+    let color: gpui::Hsla = gpui::rgb(match symbol {
+        "heart-fill" => 0xf0527a,
+        "folder-fill" => 0x4c8dff,
+        _ => 0x2fb98a,
+    })
+    .into();
+    let draw = hover((name, 0usize), move |part, _, cx| {
+        let t = theme(cx);
+        div()
+            .relative()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .h(px(128.0))
+            .p(px(18.0))
+            .rounded(px(18.0))
+            .overflow_hidden()
+            .bg(t.card.blend(color.opacity(0.2 + 0.12 * part)))
+            .child(div().absolute().right(px(18.0)).top(px(20.0 - 5.0 * part)).child(icon(symbol, 72.0 + 6.0 * part).text_color(color.opacity(0.32 + 0.25 * part))))
+            .child(heading(name).text_size(px(19.0)))
+            .child(div().text_size(px(13.0)).text_color(t.text.opacity(0.7)).child(detail))
+    });
+    div().id(name).flex_1().min_w(px(170.0)).cursor_pointer().child(draw).on_click(move |_, _, cx| go(page.clone(), cx)).into_any_element()
 }
 
 pub fn count(number: usize) -> SharedString {
@@ -120,7 +128,6 @@ pub fn count(number: usize) -> SharedString {
 
 impl Render for Library {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = theme(cx);
         let store = self.core.store.read(cx);
         let mut folders: Vec<AnyElement> = Vec::new();
         let cards: Vec<_> = if self.albums {
@@ -153,33 +160,34 @@ impl Render for Library {
         let mut tiles = Vec::new();
         if !self.albums {
             let files: usize = ["devsize_local_tracks", "devsize_local_files"].iter().map(|key| store.parsed(key).as_array().map_or(0, Vec::len)).sum();
-            tiles.push(tile("heart-fill", "Liked songs", count(store.favorites.len()), true, Page::Favorites, cx));
-            tiles.push(tile("folder-fill", "My files", format!("{files} files").into(), false, Page::Local, cx));
+            tiles.push(tile("heart-fill", "Liked songs", count(store.favorites.len()), Page::Favorites));
+            tiles.push(tile("folder-fill", "My files", format!("{files} files").into(), Page::Local));
             if !store.albums.is_empty() {
-                tiles.push(tile("disc", "Albums", format!("{} saved", store.albums.len()).into(), false, Page::Albums, cx));
+                tiles.push(tile("disc", "Albums", format!("{} saved", store.albums.len()).into(), Page::Albums));
             }
         }
         div().id("library-page").size_full().overflow_y_scroll().child(
             div()
                 .flex()
                 .flex_col()
-                .gap(px(16.0))
-                .pl(px(31.0))
-                .pr(px(42.0))
-                .py(px(23.0))
+                .gap(px(22.0))
+                .px(px(28.0))
+                .py(px(22.0))
                 .child(
                     div()
                         .flex()
                         .items_center()
                         .gap(px(8.0))
-                        .child(div().flex_1().text_size(px(32.0)).font_weight(gpui::FontWeight::BOLD).child(if self.albums { "Albums" } else { "Your Library" }))
+                        .child(heading(if self.albums { "Albums" } else { "Your Library" }).flex_1().text_size(px(32.0)))
                         .when(!self.albums, |d| {
                             d.child(button("link", "From a link").icon("link").click(|_, _, cx| actions::import_link(cx)))
                                 .child(button("new", "Create playlist").icon("add").look(Look::Accent).click(|_, _, cx| new_playlist(cx)))
                         }),
                 )
                 .children(folders)
-                .when(!tiles.is_empty() || !cards.is_empty(), |d| d.child(div().flex().flex_wrap().p(px(8.0)).rounded(px(12.0)).bg(t.text.opacity(0.045)).children(tiles).child(div().id("lists").flex().flex_wrap().children(cards))))
+                .when(!tiles.is_empty(), |d| d.child(rise("tiles", 0, div().flex().flex_wrap().gap(px(14.0)).children(tiles))))
+                .when(!cards.is_empty() && !self.albums, |d| d.child(heading("Playlists").text_size(px(20.0))))
+                .when(!cards.is_empty(), |d| d.child(rise("cards", 1, div().id("lists").flex().flex_wrap().gap(px(6.0)).mx(px(-10.0)).children(cards))))
                 .when(!follows.is_empty(), |d| {
                     d.child(heading("Artists you follow").text_size(px(20.0))).child(div().id("follows").flex().flex_wrap().children(follows.iter().enumerate().map(|(i, artist)| {
                         let text = |key: &str| SharedString::from(artist[key].as_str().unwrap_or("").to_string());

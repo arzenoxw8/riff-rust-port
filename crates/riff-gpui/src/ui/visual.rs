@@ -1,4 +1,5 @@
 use super::{Core, core};
+use crate::motion::beat;
 use crate::theme::theme;
 use gpui::{Bounds, Context, IntoElement, Render, Styled, Window, canvas, fill, point, px, size};
 use rustfft::num_complex::Complex;
@@ -40,14 +41,14 @@ impl Visual {
             loop {
                 let wait = this.update(cx, |this, cx| this.step(cx));
                 let Ok(wait) = wait else { break };
-                cx.background_executor().timer(Duration::from_millis(wait)).await;
+                cx.background_executor().timer(wait).await;
             }
         })
         .detach();
         Self { core: core(cx), fft: FftPlanner::new().plan_fft_forward(SIZE), sound: vec![0.0; SIZE], work: Vec::with_capacity(SIZE), levels: [0.0; BARS] }
     }
 
-    fn step(&mut self, cx: &mut Context<Self>) -> u64 {
+    fn step(&mut self, cx: &mut Context<Self>) -> Duration {
         let player = self.core.player.read(cx);
         let fresh = match player.engine().filter(|_| player.playing) {
             Some(engine) => {
@@ -57,13 +58,13 @@ impl Visual {
             None => [0.0; BARS],
         };
         if fresh == [0.0; BARS] && self.levels.iter().all(|l| *l < 0.004) {
-            return 200;
+            return Duration::from_millis(200);
         }
         for (level, new) in self.levels.iter_mut().zip(fresh) {
             *level = if new > *level { *level + (new - *level) * 0.6 } else { (*level * 0.86).max(new) };
         }
         cx.notify();
-        33
+        beat()
     }
 }
 

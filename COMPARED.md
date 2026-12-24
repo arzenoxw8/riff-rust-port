@@ -20,13 +20,14 @@
 | Wi-Fi sharing: state, merge, handoff | Verified | Off until it is turned on |
 | Moving data from 0.9.x and from the Electron app | Verified | Read from copies of real WebKit and Chromium databases. WebView2 uses the Chromium format but was not tried itself |
 | Themes | Changed | Colors of CSS themes only |
+| Plugins and Plugin Converter | New | `.rrpl` files. Crossfade+ and script plugins were converted, added by drag and drop, adjusted and kept after a restart. A font plugin and the rebuilt Listening Stats were tested the same way, the font with another font file than the plugin's own. The crossfade was checked on test tones with a silent output, not compared with the original by ear |
 | Discord status, Last.fm, playlist import from links, My Wave, borrowing the YouTube login from a browser | Ported | |
 | Windows | Ported | The installer works under Wine. The window cannot open there, because Wine lacks Direct Manipulation |
 | Updater | Ported | Signature, version and address checks are unit tested; not run against a live 1.0 release |
 
 ## Look
 
-The main window, search, library, song lists, queue, audio panel, settings and lyrics view follow the layout of 0.9.1 and were compared with it side by side at 1148 × 774. Known differences:
+Version 1.0 has its own design: home, settings, lyrics, dialogs, menus and the mini player were all redrawn. Other differences from 0.9.1:
 
 - Settings has only the options that 1.0 supports; the original has about 130.
 - Song lists have no "Recommended for you" section.
@@ -36,7 +37,7 @@ The main window, search, library, song lists, queue, audio panel, settings and l
 
 ## Not in 1.0
 
-JavaScript plugins, the marketplace, theme layouts, interface translations, global keyboard shortcuts, profile and recap pages, the visualizer in the player bar, the welcome screen, Spotify account connection.
+Plugins that change the layout of the app, the marketplace, theme layouts, interface translations, global keyboard shortcuts, profile and recap pages, the visualizer in the player bar, the welcome screen, Spotify account connection.
 
 ## Old data
 

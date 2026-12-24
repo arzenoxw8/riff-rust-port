@@ -1,3 +1,4 @@
+mod addons;
 mod artist;
 mod banners;
 mod bar;
@@ -6,6 +7,7 @@ mod equalizer;
 mod graph;
 mod home;
 mod library;
+mod panels;
 mod popup;
 mod rows;
 mod search;
@@ -18,6 +20,7 @@ mod stage;
 mod visual;
 
 pub use popup::{OPEN as POPUP_OPEN, Popup, SURFACE as POPUP_SURFACE};
+pub use settings::refresh_theme;
 pub use shell::{Shell, bind};
 
 use crate::player::Player;
@@ -63,6 +66,10 @@ pub fn shell(cx: &mut App, act: impl FnOnce(&mut Shell, &mut gpui::Context<Shell
     if let Some(shell) = cx.try_global::<Ui>().and_then(|ui| ui.0.upgrade()) {
         shell.update(cx, act);
     }
+}
+
+pub fn menu_open(cx: &App) -> bool {
+    cx.try_global::<Ui>().and_then(|ui| ui.0.upgrade()).is_some_and(|shell| shell.read(cx).menu_open())
 }
 
 pub fn go(page: Page, cx: &mut App) {

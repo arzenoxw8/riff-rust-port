@@ -1,3 +1,4 @@
+use super::blend::{Blend, Ending, Filter, Mix};
 use super::decode::{Deck, Input};
 use super::dsp::{db, distort, harmonics, Biquad, Compressor, Echo, Frame, Pitch, Resampler, Reverb, Shape, Smooth, BLOCK};
 use super::output::{Output, Ring};
@@ -90,6 +91,8 @@ enum Command {
     Enhance(Option<Hq>),
     Normalize(bool),
     Crossfade(f64),
+    Blend(Option<Blend>),
+    Filters(Vec<Filter>),
 }
 
 #[derive(Clone, Copy)]
@@ -165,6 +168,14 @@ impl Engine {
         self.send(Command::Crossfade(seconds));
     }
 
+    pub fn blend(&self, blend: Option<Blend>) {
+        self.send(Command::Blend(blend));
+    }
+
+    pub fn filters(&self, filters: Vec<Filter>) {
+        self.send(Command::Filters(filters));
+    }
+
     pub fn volume(&self, level: f32, muted: bool) {
         let level = if muted { 0.0 } else { level.clamp(0.0, 1.0) };
         self.shared.ring.set_volume(level * level);
@@ -231,6 +242,10 @@ impl Voice {
         self.song.until.or(self.deck.hold().duration).or(self.song.length)
     }
 
+    fn left(&self, speed: f64) -> f64 {
+        self.end().map_or(0.0, |end| (end - self.position) / speed)
+    }
+
     fn render(&mut self, block: &mut [Frame; BLOCK], out_rate: f64, speed: f64, keep: bool) -> bool {
         if !self.ready() {
             return false;
@@ -289,6 +304,8 @@ struct Chain {
     saturation: f32,
     eq: [Biquad; 3],
     bands: [Biquad; 10],
+    extra: Vec<Biquad>,
+    filters: Vec<Filter>,
     echo: Echo,
     reverb: Option<Reverb>,
     wet: [Smooth; 3],
@@ -315,6 +332,8 @@ impl Chain {
             saturation: 0.0,
             eq: [filter(Shape::Low, 200.0), filter(Shape::Peak(0.9), 1000.0), filter(Shape::High, 4000.0)],
             bands: BANDS.map(|f| filter(Shape::Peak(1.1), f)),
+            extra: Vec::new(),
+            filters: Vec::new(),
             echo: Echo::new(rate),
             reverb: None,
             wet: [quick(0.0), quick(0.0), quick(0.0)],
@@ -341,6 +360,16 @@ impl Chain {
             self.reverb = Some(Reverb::new(self.rate));
         }
         self.settings = settings;
+    }
+
+    fn filters(&mut self, filters: Vec<Filter>) {
+        let make = |f: &Filter| {
+            let mut filter = Biquad::new(f.shape, f.hz, self.rate);
+            filter.set(f.db);
+            filter
+        };
+        self.extra = filters.iter().map(make).collect();
+        self.filters = filters;
     }
 
     fn enhance(&mut self, hq: Option<Hq>) {
@@ -395,7 +424,7 @@ impl Chain {
         if self.normalize {
             self.measure(block);
         }
-        self.bands.iter_mut().for_each(|f| f.run(block));
+        self.bands.iter_mut().chain(&mut self.extra).for_each(|f| f.run(block));
         let active = self.wet.each_ref().map(|w| !w.idle(0.0));
         if active != [false; 3] || !self.dry.idle(1.0) {
             let mut hall = [[0.0; 2]; BLOCK];
@@ -432,6 +461,9 @@ struct Mixer {
     next: Option<Voice>,
     pending: VecDeque<(u64, Event)>,
     crossfade: f64,
+    blend: Option<Blend>,
+    mix: Option<Mix>,
+    ending: Ending,
     playing: bool,
     buffering: bool,
     finished: bool,
@@ -451,6 +483,9 @@ impl Mixer {
             next: None,
             pending: VecDeque::new(),
             crossfade: 0.0,
+            blend: None,
+            mix: None,
+            ending: Ending::default(),
             playing: false,
             buffering: false,
             finished: false,
@@ -475,6 +510,7 @@ impl Mixer {
 
     fn cut(&mut self) {
         self.shared.ring.flush();
+        (self.mix, self.ending) = (None, Ending::default());
         self.pending.clear();
         self.chain.clear();
         self.finished = false;
@@ -553,6 +589,8 @@ impl Mixer {
                 }
             }
             Command::Crossfade(seconds) => self.crossfade = seconds.max(0.0),
+            Command::Blend(blend) => self.blend = blend,
+            Command::Filters(filters) => self.chain.filters(filters),
         }
     }
 
@@ -568,6 +606,7 @@ impl Mixer {
                 self.chain.normalize = old.normalize;
                 self.chain.sound(old.settings);
                 self.chain.enhance(old.hq);
+                self.chain.filters(old.filters);
                 ring.flush();
             }
             self.output = Some(output);
@@ -618,10 +657,26 @@ impl Mixer {
         true
     }
 
+    fn start_blend(&mut self, speed: f64) {
+        let (Some(blend), Some(current)) = (&self.blend, &self.current) else { return };
+        let length = current.end().unwrap_or(0.0) / speed;
+        let Some(span) = self.ending.start(blend, current.left(speed), length) else { return };
+        if self.next.as_mut().is_some_and(Voice::ready) {
+            self.mix = Some(Mix::new(blend.clone(), span, self.ending.level(), self.chain.rate));
+            self.ending = Ending::default();
+            self.tail = self.current.take();
+            self.advance(None);
+        }
+    }
+
     fn render(&mut self) -> bool {
         let rate = self.chain.rate as f64;
         let (speed, keep) = self.chain.settings.motion();
-        if self.crossfade > 0.0 && self.tail.is_none() {
+        if self.blend.is_some() {
+            if self.tail.is_none() {
+                self.start_blend(speed);
+            }
+        } else if self.crossfade > 0.0 && self.tail.is_none() {
             let due = self.current.as_ref().and_then(|v| Some((v.position, v.end()?))).is_some_and(|(at, end)| {
                 end > (self.crossfade * 2.0).max(20.0) && at >= end - self.crossfade * speed
             });
@@ -640,7 +695,15 @@ impl Mixer {
         if !current.render(&mut block, rate, speed, keep) {
             return false;
         }
-        if let Some(tail) = &mut self.tail {
+        if let (Some(tail), Some(mix)) = (&mut self.tail, &mut self.mix) {
+            let mut leaving = [[0.0; 2]; BLOCK];
+            if !tail.drained {
+                tail.render(&mut leaving, rate, speed, keep);
+            }
+            if mix.run(&mut block, &mut leaving, tail.left(speed), rate) {
+                (self.tail, self.mix) = (None, None);
+            }
+        } else if let Some(tail) = &mut self.tail {
             let mut leaving = [[0.0; 2]; BLOCK];
             if tail.render(&mut leaving, rate, speed, keep) {
                 block.iter_mut().zip(leaving).for_each(|(a, b)| *a = [a[0] + b[0], a[1] + b[1]]);
@@ -648,6 +711,9 @@ impl Mixer {
             if tail.drained {
                 self.tail = None;
             }
+        }
+        if self.blend.is_some() && self.mix.is_none() {
+            self.ending.hear(&block, BLOCK as f64 / rate);
         }
         self.chain.run(&mut block);
         let position = self.current.as_ref().map(|v| v.position);
@@ -764,6 +830,33 @@ mod tests {
         engine.resume();
         tokio::time::sleep(Duration::from_millis(500)).await;
         assert!((0.2..0.6).contains(&engine.position().unwrap().1));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_plugin_blend_overlaps_two_songs_without_a_gap() {
+        for (seconds, starts) in [(4.0, 8.0), (0.0, 12.0)] {
+            let (Some(first), Some(second)) = (song(1, "2-tone.flac"), song(2, "6-tone.wav")) else { return };
+            let (engine, mut events) = setup();
+            engine.blend(Some(Blend { seconds, bass_hz: 190.0, bass_db: 10.0, match_db: 3.5, quiet: 2.2 }));
+            engine.play(first);
+            wait_for(&mut events, |e| matches!(e, Event::Ready { id: 1, .. })).await;
+            engine.next(Some(second));
+            engine.seek(starts - 1.0);
+            let began = Instant::now();
+            let switched = wait_for(&mut events, |e| *e == Event::Switched { id: 2 }).await;
+            let took = (switched - began).as_secs_f64();
+            assert!((0.6..1.5).contains(&took), "{seconds}: {took}");
+            let mut quietest = f32::MAX;
+            while switched.elapsed().as_secs_f64() < seconds + 0.8 {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                let mut heard = vec![0.0; 2048];
+                engine.recent(&mut heard);
+                quietest = quietest.min((heard.iter().map(|v| v * v).sum::<f32>() / 2048.0).sqrt());
+            }
+            assert!(quietest > 0.02, "{seconds}: {quietest}");
+            let (id, at) = engine.position().unwrap();
+            assert!(id == 2 && (at - seconds - 0.8).abs() < 0.5, "{seconds}: {at}");
+        }
     }
 
     #[tokio::test(flavor = "multi_thread")]

@@ -1,10 +1,10 @@
 use super::rows::{Origin, song_menu};
-use super::settings::{preset_chips, save_preset};
+use super::settings::{preset_cards, save_preset};
 use super::{Core, core, play};
 use crate::pictures::cover;
 use crate::theme::theme;
 use crate::track::Song;
-use crate::widgets::{icon, icon_button, switch};
+use crate::widgets::{heading, icon, icon_button, switch};
 use gpui::{
     AnyElement, App, Context, FontWeight, InteractiveElement, IntoElement, MouseButton, ParentElement, Render, StatefulInteractiveElement, Styled, Subscription, Window, div,
     prelude::FluentBuilder, px, uniform_list,
@@ -155,19 +155,19 @@ pub fn small_row(at: usize, song: &Song, queue: bool, here: bool, cx: &App) -> g
         .items_center()
         .gap(px(10.0))
         .w_full()
-        .h(px(54.0))
+        .h(px(56.0))
         .px(px(8.0))
-        .rounded(px(9.0))
+        .rounded(px(12.0))
         .cursor_pointer()
-        .when(here, |d| d.bg(t.hover))
-        .hover(|s| s.bg(t.hover))
-        .child(cover(song.cover(), 40.0))
+        .when(here, |d| d.bg(t.text.opacity(0.09)))
+        .hover(|s| s.bg(t.text.opacity(0.07)))
+        .child(cover(song.cover(), 42.0).round(9.0))
         .child(
             div()
                 .flex_1()
                 .min_w_0()
-                .child(div().truncate().line_height(px(21.0)).text_size(px(15.5)).font_weight(FontWeight::MEDIUM).child(song.title.clone()))
-                .child(div().truncate().line_height(px(19.0)).text_size(px(13.5)).text_color(t.muted).child(song.artist.clone())),
+                .child(div().truncate().line_height(px(21.0)).text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).when(here, |d| d.text_color(t.accent)).child(song.title.clone()))
+                .child(div().truncate().line_height(px(18.0)).text_size(px(12.5)).text_color(t.muted).child(song.artist.clone())),
         )
         .on_mouse_down(MouseButton::Right, move |event, _, cx| song_menu(&menu, &Origin { queue, history: !queue, ..Default::default() }, at, event.position, cx))
 }
@@ -192,7 +192,7 @@ impl Render for Drawer {
                 .flex_1()
                 .min_h_0()
                 .overflow_y_scroll()
-                .child(div().flex().flex_col().items_start().gap(px(8.0)).px(px(11.0)).children(preset_chips(&self.core, cx)))
+                .child(div().flex().flex_col().gap(px(6.0)).px(px(10.0)).children(preset_cards(&self.core, cx)))
                 .into_any_element(),
             _ if songs.is_empty() => div().flex_1().flex().items_center().justify_center().text_size(px(15.0)).text_color(t.muted).child(empty).into_any_element(),
             _ => uniform_list(
@@ -232,15 +232,28 @@ impl Render for Drawer {
                     .h(px(54.0))
                     .pl(px(14.0))
                     .pr(px(10.0))
-                    .child(div().flex_1().text_size(px(if kind == Kind::Presets { 22.0 } else { 18.0 })).font_weight(FontWeight::SEMIBOLD).child(title))
+                    .child(heading(title).flex_1().text_size(px(18.0)))
                     .map(|d| match kind {
-                        Kind::Presets => d.child(icon_button("save-preset", "save-preset").color(t.text).tip("Save preset").click(cx.listener(|this, _, _, cx| save_preset(&this.core, cx)))),
+                        Kind::Presets => d,
                         _ => d.child(icon_button("clear", "trash").size(32.0, 15.0).tip("Clear").click(cx.listener(|this, _, _, cx| this.clear(cx)))),
                     })
-                    .child(icon_button("shut", "close").size(32.0, if kind == Kind::Presets { 18.0 } else { 13.0 }).click(|_, _, cx| super::shell(cx, |s, cx| s.shut_drawer(cx)))),
+                    .child(icon_button("shut", "close").size(32.0, 13.0).click(|_, _, cx| super::shell(cx, |s, cx| s.shut_drawer(cx)))),
             )
-            .when(kind == Kind::Presets, |d| d.child(div().absolute().bottom(px(56.0)).left(px(66.0)).child(icon("presets", 72.0).text_color(t.text.opacity(0.06)))))
             .child(body)
+            .when(kind == Kind::Presets, |d| {
+                let press = |id: &'static str, symbol: &'static str, name: &'static str| {
+                    div().id(id).flex().flex_1().items_center().justify_center().gap(px(8.0)).h(px(44.0)).rounded_full().cursor_pointer().bg(t.text.opacity(0.08)).hover(|s| s.bg(t.text.opacity(0.14))).text_size(px(13.5)).font_weight(FontWeight::SEMIBOLD).child(icon(symbol, 16.0).text_color(t.text)).child(name)
+                };
+                d.child(
+                    div()
+                        .flex()
+                        .flex_none()
+                        .gap(px(8.0))
+                        .p(px(12.0))
+                        .child(press("keep-sound", "plus", "Save sound").on_click(cx.listener(|this, _, _, cx| save_preset(&this.core, cx))))
+                        .child(press("tune-sound", "tune", "Fine-tune").on_click(|_, _, cx| super::shell(cx, |s, cx| s.open_sound(cx)))),
+                )
+            })
             .into_any_element()
     }
 }

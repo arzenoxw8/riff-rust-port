@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 pub const LOGO: &str = "app:logo";
-const KEEP_BYTES: usize = 24 * 1024 * 1024;
+const KEEP_BYTES: usize = 14 * 1024 * 1024;
 
 enum State {
     Loading(Vec<EntityId>),
@@ -27,6 +27,7 @@ pub struct Pictures {
     entries: HashMap<(SharedString, u32, Paint), Entry>,
     clock: u64,
     bytes: usize,
+    tidy: Option<gpui::Task<()>>,
 }
 
 impl Global for Pictures {}
@@ -211,6 +212,8 @@ fn picture(url: &SharedString, width: u32, height: u32, paint: Paint, owner: Ent
                 cx.notify(view);
             }
             trim(KEEP_BYTES, cx);
+            let tidy = crate::desktop::tidy(cx);
+            cx.default_global::<Pictures>().tidy = Some(tidy);
         });
     })
     .detach();
@@ -273,6 +276,7 @@ pub struct Cover {
     symbol: &'static str,
     bare: bool,
     soft: bool,
+    detail: Option<f32>,
 }
 
 pub fn logo(size: f32) -> Cover {
@@ -336,12 +340,17 @@ pub fn portrait(url: impl Into<SharedString>, size: f32) -> Cover {
 }
 
 pub fn cover(url: impl Into<SharedString>, size: f32) -> Cover {
-    Cover { url: url.into(), width: px(size), height: px(size), radius: px(6.0), symbol: "note", bare: false, soft: false }
+    Cover { url: url.into(), width: px(size), height: px(size), radius: px(6.0), symbol: "note", bare: false, soft: false, detail: None }
 }
 
 impl Cover {
     pub fn round(mut self, radius: f32) -> Self {
         self.radius = px(radius);
+        self
+    }
+
+    pub fn detail(mut self, size: f32) -> Self {
+        self.detail = Some(size);
         self
     }
 
@@ -362,7 +371,7 @@ impl RenderOnce for Cover {
         let pixels = |p: Pixels| ((f32::from(p) * scale).round() as u32).clamp(1, 4096);
         let owner = window.current_view();
         let ready = (!self.url.is_empty()).then(|| {
-            let (width, height, paint) = if self.soft { (0, 0, Paint::Haze) } else { (pixels(self.width), pixels(self.height), Paint::Sharp) };
+            let (width, height, paint) = if self.soft { (0, 0, Paint::Haze) } else { (pixels(self.detail.map_or(self.width, px)), pixels(self.detail.map_or(self.height, px)), Paint::Sharp) };
             picture(&self.url, width, height, paint, owner, cx)
         }).flatten();
         let t = theme(cx);

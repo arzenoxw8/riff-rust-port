@@ -12,7 +12,7 @@ use gpui::{
 use serde_json::Value;
 use std::rc::Rc;
 
-pub const ROW: f32 = 56.0;
+pub const ROW: f32 = 60.0;
 
 #[derive(Clone, Default)]
 pub struct Origin {
@@ -35,9 +35,9 @@ pub fn artist_links(id: impl Into<ElementId>, song: &Song, cx: &App) -> AnyEleme
     div()
         .id(id)
         .truncate()
-        .text_size(px(15.0))
-        .line_height(px(20.0))
-        .text_color(t.text.opacity(0.72))
+        .text_size(px(13.0))
+        .line_height(px(18.0))
+        .text_color(t.text.opacity(0.62))
         .cursor_pointer()
         .hover(|s| s.text_color(t.text))
         .child(song.artist.clone())
@@ -80,19 +80,38 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
         .id(index)
         .flex()
         .items_center()
-        .gap(px(9.0))
-        .h(px(ROW - 3.0))
-        .px(px(7.0))
-        .rounded(px(8.0))
+        .group("row")
+        .gap(px(13.0))
+        .h(px(ROW - 2.0))
+        .px(px(10.0))
+        .rounded(px(12.0))
         .cursor_pointer()
-        .when(here, |d| d.bg(t.text.opacity(0.13)))
-        .hover(|s| s.bg(t.hover))
+        .when(here, |d| d.bg(t.text.opacity(0.09)))
+        .hover(|s| s.bg(t.text.opacity(0.07)))
         .when(columns.number, |d| {
-            d.child(div().flex_none().flex().justify_center().w(px(24.0)).text_size(px(13.0)).text_color(t.muted).map(|d| {
-                if here { d.child(icon(if sounding { "volume" } else { "pause" }, 15.0).text_color(t.accent)) } else { d.child((index + 1).to_string()) }
+            d.child(div().flex_none().flex().justify_center().w(px(26.0)).text_size(px(13.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted).map(|d| {
+                if here { d.child(icon(if sounding { "chart" } else { "pause" }, 16.0).text_color(t.accent)) } else { d.child((index + 1).to_string()) }
             }))
         })
-        .child(cover(song.cover(), 38.0).round(5.0))
+        .child(
+            div()
+                .relative()
+                .flex_none()
+                .child(cover(song.cover(), 42.0).round(9.0))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(9.0))
+                        .bg(gpui::black().opacity(0.52))
+                        .opacity(0.0)
+                        .group_hover("row", |s| s.opacity(1.0))
+                        .child(icon(if sounding { "pause" } else { "play" }, 18.0).text_color(gpui::white())),
+                ),
+        )
         .child(
             div()
                 .flex()
@@ -102,9 +121,10 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
                 .child(
                     div()
                         .truncate()
-                        .text_size(px(16.5))
-                        .line_height(px(22.0))
-                        .font_weight(FontWeight::MEDIUM)
+                        .text_size(px(15.0))
+                        .line_height(px(21.0))
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .when(here, |d| d.text_color(t.accent))
                         .child(song.title.clone()),
                 )
                 .child(
@@ -125,7 +145,7 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
             d.child(cell(110.0, plays.map(grouped).unwrap_or_default()))
         })
         .when(columns.date, |d| d.child(cell(80.0, added.map(ago).unwrap_or_default())))
-        .child(cell(46.0, if song.duration > 0.0 { clock(song.duration) } else { String::new() }).text_size(px(15.5)))
+        .child(cell(46.0, if song.duration > 0.0 { clock(song.duration) } else { String::new() }).text_size(px(13.0)))
         .child(icon_button("more", "more-up").size(24.0, 15.0).click(move |event: &ClickEvent, _, cx| {
             song_menu(&more_song, &more_origin, index, event.position(), cx)
         }))
@@ -133,7 +153,7 @@ pub fn row(index: usize, song: &Song, columns: Columns, origin: Origin, run: Rc<
             cx.stop_propagation();
             song_menu(&menu_song, &menu_origin, index, event.position, cx)
         })
-        .on_click(move |_, window, cx| run(index, window, cx))
+        .on_click(move |_, window, cx| if here { super::core(cx).player.update(cx, |p, cx| p.toggle(cx)) } else { run(index, window, cx) })
 }
 
 pub fn like(song: &Song, cx: &mut App) {

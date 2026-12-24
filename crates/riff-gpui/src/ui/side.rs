@@ -2,10 +2,11 @@ use super::rows::{artist_links, explicit, like, playlist_menu};
 use super::{Core, Page, core, go};
 use crate::lyrics::Lyrics;
 use crate::net;
-use crate::pictures::cover;
+use crate::motion::hover;
+use crate::pictures::{Paint, backdrop, cover};
 use crate::theme::theme;
 use crate::track::Song;
-use crate::widgets::{chip, icon_button};
+use crate::widgets::{chip, icon, icon_button};
 use gpui::{
     AnyElement, App, AppContext, ClickEvent, Context, Div, Entity, FontWeight, InteractiveElement, IntoElement, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Subscription, Window,
     div, prelude::FluentBuilder, px,
@@ -91,7 +92,7 @@ impl Side {
         let t = theme(cx);
         let store = self.core.store.read(cx);
         let album = self.credits["album"].clone();
-        let small = |text: String| div().text_size(px(14.5)).text_color(t.text.opacity(0.8)).child(text);
+        let small = |text: String| div().text_size(px(13.0)).text_color(t.muted).child(text);
         div()
             .flex()
             .flex_col()
@@ -99,8 +100,8 @@ impl Side {
             .mt(px(14.0))
             .p(px(16.0))
             .rounded(px(12.0))
-            .bg(t.text.opacity(0.035))
-            .child(div().text_size(px(18.0)).font_weight(FontWeight::BOLD).child("Credits"))
+            .bg(t.text.opacity(0.06))
+            .child(div().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).child("Credits"))
             .children(people(&self.credits, &song.artist).into_iter().take(12).enumerate().map(|(i, (name, roles))| {
                 let followed = store.is_followed(&name);
                 let (open, follow, st) = (name.clone(), name.clone(), self.core.store.clone());
@@ -113,7 +114,7 @@ impl Side {
                             .flex_1()
                             .min_w_0()
                             .child(
-                                div().id(("person", i)).truncate().text_size(px(17.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().child(name).on_click(move |_, _, cx| go(Page::Artist(open.clone().into()), cx)),
+                                div().id(("person", i)).truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).cursor_pointer().child(name).on_click(move |_, _, cx| go(Page::Artist(open.clone().into()), cx)),
                             )
                             .child(small(roles.join(" • "))),
                     )
@@ -150,7 +151,7 @@ impl Side {
                         .gap(px(10.0))
                         .cursor_pointer()
                         .child(cover(picture, 40.0))
-                        .child(div().flex_1().min_w_0().child(small("Album".into())).child(div().truncate().text_size(px(16.0)).font_weight(FontWeight::SEMIBOLD).child(title)))
+                        .child(div().flex_1().min_w_0().child(small("Album".into())).child(div().truncate().text_size(px(14.5)).font_weight(FontWeight::SEMIBOLD).child(title)))
                         .on_click(move |_, _, cx| go(Page::Album(album.clone()), cx)),
                 )
             })
@@ -165,46 +166,88 @@ impl Side {
         let liked = self.core.store.read(cx).is_favorite(&song);
         let add = song.clone();
         let banner = super::banners::panel(song.cover(), f32::from(window.viewport_size().height) - 150.0, cx);
+        let glow = banner.is_none().then(|| div().absolute().inset_0().opacity(if t.dark { 0.4 } else { 0.22 }).child(backdrop(song.cover(), super::shell::SIDE, 420.0, 16.0, Paint::Wash { blur: 28, strength: 100 })));
+        let player = self.core.player.read(cx);
+        let from = player.index() + 1;
+        let next: Vec<_> = player.queue.iter().enumerate().skip(from).take(3).map(|(i, s)| (i, s.clone())).collect();
+        let next = (!next.is_empty()).then(|| {
+            div()
+                .flex()
+                .flex_col()
+                .mt(px(16.0))
+                .p(px(8.0))
+                .rounded(px(16.0))
+                .bg(t.text.opacity(0.06))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .px(px(8.0))
+                        .py(px(6.0))
+                        .child(div().flex_1().text_size(px(14.0)).font_weight(FontWeight::SEMIBOLD).child("Up next"))
+                        .child(div().id("all-next").cursor_pointer().text_size(px(12.5)).font_weight(FontWeight::MEDIUM).text_color(t.muted).hover(|s| s.text_color(t.text)).child("Open queue").on_click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_drawer(super::drawer::Kind::Next, cx)))),
+                )
+                .children(next.into_iter().map(|(i, song)| super::drawer::small_row(i, &song, true, false, cx).on_click(move |_, _, cx| core(cx).player.update(cx, |p, cx| p.play_at(i, cx)))))
+        });
+        let picture = song.cover();
+        let art = super::shell::SIDE - 32.0;
+        let big = hover("now-art", move |part, _, _| {
+            div()
+                .relative()
+                .rounded(px(16.0))
+                .shadow_lg()
+                .cursor_pointer()
+                .child(cover(picture, art).round(16.0))
+                .child(div().absolute().inset_0().rounded(px(16.0)).bg(gpui::black().opacity(0.4 * part)))
+                .child(div().absolute().inset_0().flex().items_center().justify_center().opacity(part).child(
+                    div().flex().items_center().gap(px(8.0)).px(px(16.0)).py(px(9.0)).rounded_full().bg(gpui::white()).text_color(gpui::black()).text_size(px(13.0)).font_weight(FontWeight::SEMIBOLD).top(px(8.0 * (1.0 - part))).child(icon("mic", 15.0).text_color(gpui::black())).child("Lyrics"),
+                ))
+        })
+        .click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_stage(cx)));
         div()
             .relative()
             .size_full()
+            .children(glow)
             .children(banner)
             .child(
-        div()
-            .id("now")
-            .size_full()
-            .overflow_y_scroll()
-            .child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .px(px(14.0))
-                    .pt(px(8.0))
-                    .pb(px(14.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .h(px(35.0))
-                            .child(div().flex_1())
-                            .when(!self.core.store.read(cx).flag("riff_lyrics_fullscreen_only", true), |d| {
-                                d.child(chip("words", "Lyrics", false, cx).on_click(cx.listener(|this, _, _, cx| this.show(Mode::Lyrics, cx))))
-                            }),
-                    )
-                    .child(cover(song.cover(), 322.0).round(6.0))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .mt(px(12.0))
-                            .child(div().flex_1().min_w_0().truncate().text_size(px(25.0)).font_weight(FontWeight::BOLD).child(song.title.clone()))
-                            .child(icon_button("add", if liked { "added" } else { "add" }).size(34.0, 23.0).color(t.text).tip(if liked { "Add to playlist" } else { "Add to Liked songs" }).click(move |event: &ClickEvent, _, cx| {
-                                if liked { playlist_menu(vec![add.clone()], event.position(), cx) } else { like(&add, cx) }
-                            })),
-                    )
-                    .child(div().flex().items_center().gap(px(6.0)).when(song.explicit, |d| d.child(explicit(cx))).child(artist_links("now-artist", &song, cx)))
-                    .child(self.credits(&song, cx)),
-            ),
+                div().id("now").size_full().overflow_y_scroll().child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .p(px(16.0))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .h(px(28.0))
+                                .mb(px(12.0))
+                                .child(div().flex_1().text_size(px(15.0)).font_weight(FontWeight::SEMIBOLD).child("Now playing"))
+                                .when(!self.core.store.read(cx).flag("riff_lyrics_fullscreen_only", true), |d| {
+                                    d.child(chip("words", "Lyrics", false, cx).on_click(cx.listener(|this, _, _, cx| this.show(Mode::Lyrics, cx))))
+                                })
+                                .child(icon_button("side-shut", "close").size(28.0, 11.0).tip("Close").click(|_, _, cx| super::shell(cx, |s, cx| s.toggle_side(Mode::Now, cx)))),
+                        )
+                        .child(big)
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .mt(px(16.0))
+                                .gap(px(8.0))
+                                .child(
+                                    div()
+                                        .flex_1()
+                                        .min_w_0()
+                                        .child(div().truncate().text_size(px(21.0)).line_height(px(28.0)).font_weight(FontWeight::BOLD).child(song.title.clone()))
+                                        .child(div().flex().items_center().gap(px(6.0)).when(song.explicit, |d| d.child(explicit(cx))).child(artist_links("now-artist", &song, cx))),
+                                )
+                                .child(icon_button("add", if liked { "added" } else { "add" }).size(38.0, 24.0).color(if liked { t.accent } else { t.text }).tip(if liked { "Add to playlist" } else { "Add to Liked songs" }).click(move |event: &ClickEvent, _, cx| {
+                                    if liked { playlist_menu(vec![add.clone()], event.position(), cx) } else { like(&add, cx) }
+                                })),
+                        )
+                        .children(next)
+                        .child(self.credits(&song, cx)),
+                ),
             )
             .into_any_element()
     }
@@ -240,7 +283,8 @@ impl Render for Side {
                     .child(div().flex_1().text_size(px(18.0)).font_weight(FontWeight::SEMIBOLD).child(title))
                     .child(icon_button("now-close", "close").size(30.0, 13.0).tip("Now playing").click(cx.listener(|this, _, _, cx| this.show(Mode::Now, cx)))),
             )
-            .child(div().flex_1().min_h_0().children(self.words.clone()))
+            .child(div().flex_1().min_h_0().px(px(18.0)).children(self.words.clone()))
+            .children(self.words.clone().and_then(|w| w.update(cx, |w, cx| w.controls(cx))).map(|c| div().flex().flex_none().justify_center().py(px(10.0)).child(c)))
             .into_any_element()
     }
 }

@@ -1,3 +1,4 @@
+use std::sync::{PoisonError, RwLock};
 use gpui::{App, Global, Hsla, rgb, rgba};
 
 #[derive(Clone, Copy)]
@@ -19,6 +20,8 @@ pub struct Theme {
 }
 
 impl Global for Theme {}
+
+pub static STYLES: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
 pub fn theme(cx: &App) -> Theme {
     *cx.global::<Theme>()
@@ -85,7 +88,27 @@ impl Theme {
         Some(theme)
     }
 
+    fn over(self, css: &str) -> Self {
+        let find = |names: &[&str]| names.iter().find_map(|n| color_in(css, &format!("--md-sys-color-{n}"), 0));
+        if find(&["background", "surface-dim", "surface", "surface-container-low", "surface-container"]).is_some() {
+            return Self::from_css(css).unwrap_or(self);
+        }
+        let accent = find(&["primary"]);
+        Self {
+            text: find(&["on-surface", "on-background"]).unwrap_or(self.text),
+            muted: find(&["on-surface-variant"]).unwrap_or(self.muted),
+            accent: accent.unwrap_or(self.accent),
+            on_accent: find(&["on-primary"]).unwrap_or_else(|| accent.map_or(self.on_accent, |a| Self::build(self.dark, Some(a)).on_accent)),
+            ..self
+        }
+    }
+
     pub fn chosen(mode: &str, accent: &str) -> Self {
+        let styles = STYLES.read().unwrap_or_else(PoisonError::into_inner);
+        styles.iter().fold(Self::saved(mode, accent), |theme, css| theme.over(css))
+    }
+
+    fn saved(mode: &str, accent: &str) -> Self {
         let own = riff_core::themes::list();
         let enabled = own.as_array().into_iter().flatten().filter(|t| t["enabled"] == true);
         enabled.filter_map(|t| Self::from_css(t["css"].as_str()?)).last().unwrap_or_else(|| Self::build(mode != "light", parse_color(accent)))
@@ -143,6 +166,8 @@ mod tests {
         assert!(theme.dark);
         assert_eq!((theme.window, theme.accent, theme.text), (rgb(0x101820).into(), rgb(0xff0000).into(), rgb(0xffffff).into()));
         assert!(!Theme::from_css("body{--md-sys-color-surface:#fafafa}").unwrap().dark);
+        let tinted = Theme::build(true, None).over(":root{--md-sys-color-primary:#ff0000 !important}");
+        assert_eq!((tinted.accent, tinted.window), (rgb(0xff0000).into(), Theme::build(true, None).window));
         assert!(Theme::from_css(".x{color:red}").is_none());
         assert!(parse_color("rgba(0, 0, 0, 50%)").unwrap().a == 0.5 && parse_color("#12").is_none() && parse_color("blue").is_none());
     }

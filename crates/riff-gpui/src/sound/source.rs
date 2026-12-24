@@ -10,8 +10,8 @@ use tokio::sync::Notify;
 use tokio::task::JoinHandle;
 
 const PIECE: usize = 64 * 1024;
-const AHEAD: u64 = 4 * 1024 * 1024;
-const BEHIND: u64 = 2 * 1024 * 1024;
+const AHEAD: u64 = 5 * 512 * 1024;
+const BEHIND: u64 = 768 * 1024;
 const REACH: u64 = 512 * 1024;
 const PATIENCE: Duration = Duration::from_secs(40);
 

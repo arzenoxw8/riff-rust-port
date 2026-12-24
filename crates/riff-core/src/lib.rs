@@ -1,7 +1,9 @@
 pub mod account;
 pub mod audio_output;
 pub mod cache;
+pub mod converter;
 pub mod discord;
+pub mod fonts;
 pub mod google;
 pub mod js;
 pub mod lan;

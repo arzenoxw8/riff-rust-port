@@ -1,10 +1,11 @@
 use crate::theme::theme;
-use gpui::{
-    Anchor, AnyElement, AnyView, App, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, ElementId, Empty, EntityId, EventEmitter,
+use gpui::{TimedTransformation, Transformation, 
+    Anchor, Animation, AnimationExt, AnyElement, AnyView, App, AppContext, Bounds, ClickEvent, Context, Div, DragMoveEvent, ElementId, Empty, EntityId, EventEmitter,
     FontWeight, Hsla, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement, Pixels, Point, Render, RenderOnce,
     SharedString, Stateful, StatefulInteractiveElement, Styled, Svg, Window, canvas, div, prelude::FluentBuilder, px, relative, svg,
 };
 use std::rc::Rc;
+use std::time::Duration;
 
 pub fn icon(name: &str, size: f32) -> Svg {
     svg().path(format!("icons/{name}.svg")).flex_none().size(px(size))
@@ -14,8 +15,11 @@ pub struct Tip(pub SharedString);
 
 impl Render for Tip {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if crate::ui::menu_open(cx) {
+            return div();
+        }
         let t = theme(cx);
-        div().px_2().py_1().rounded(px(6.0)).bg(t.raised).border_1().border_color(t.line).text_size(px(12.0)).text_color(t.text).child(self.0.clone())
+        div().px(px(10.0)).py(px(5.0)).rounded(px(9.0)).bg(t.raised).border_1().border_color(t.text.opacity(0.08)).shadow_md().text_size(px(12.0)).text_color(t.text).child(self.0.clone())
     }
 }
 
@@ -102,7 +106,6 @@ impl RenderOnce for IconButton {
 #[derive(Clone, Copy, PartialEq)]
 pub enum Look {
     Accent,
-    Bright,
     Plain,
     Ghost,
 }
@@ -148,7 +151,6 @@ impl RenderOnce for Button {
         let t = theme(cx);
         let (back, front) = match self.look {
             Look::Accent => (t.accent, t.on_accent),
-            Look::Bright => (t.text, t.window),
             Look::Plain => (t.active, t.text),
             Look::Ghost => (gpui::transparent_black(), t.muted),
         };
@@ -215,13 +217,53 @@ pub fn switch(id: impl Into<ElementId>, on: bool, cx: &App) -> Stateful<Div> {
         .flex_none()
         .flex()
         .items_center()
-        .w(px(46.0))
-        .h(px(28.0))
-        .px(px(4.0))
+        .w(px(42.0))
+        .h(px(24.0))
+        .px(px(3.0))
         .rounded_full()
         .cursor_pointer()
-        .map(|d| if on { d.justify_end().bg(t.accent) } else { d.border_1().border_color(t.muted) })
-        .child(div().size(px(if on { 20.0 } else { 14.0 })).rounded_full().bg(if on { t.on_accent } else { t.muted }))
+        .bg(if on { t.accent } else { t.text.opacity(0.16) })
+        .child(Knob { on, color: if on { t.on_accent } else { t.text.opacity(0.75) } })
+}
+
+#[derive(IntoElement)]
+struct Knob {
+    on: bool,
+    color: Hsla,
+}
+
+impl RenderOnce for Knob {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let state = window.use_keyed_state("knob", cx, |_, _| (self.on, 0usize));
+        let (was, mut turns) = *state.read(cx);
+        if was != self.on {
+            turns += 1;
+            state.update(cx, |s, _| *s = (self.on, turns));
+        }
+        let (from, to) = if self.on { (0.0, 18.0) } else { (18.0, 0.0) };
+        let dot = div().flex_none().size(px(18.0)).rounded_full().bg(self.color);
+        if turns == 0 {
+            return dot.ml(px(to)).into_any_element();
+        }
+        let slide = Animation::new(Duration::from_millis(180)).with_easing(gpui::ease_out_quint());
+        dot.with_animation(("knob", turns), slide, move |dot, part| dot.ml(px(from + (to - from) * part))).into_any_element()
+    }
+}
+
+pub fn play_button(playing: bool, loading: bool, size: f32, back: Hsla, front: Hsla) -> Stateful<Div> {
+    div()
+        .id("play")
+        .flex()
+        .flex_none()
+        .items_center()
+        .justify_center()
+        .size(px(size))
+        .rounded_full()
+        .bg(back)
+        .cursor_pointer()
+        .hover(|s| s.opacity(0.88))
+        .active(|s| s.opacity(0.7))
+        .map(|d| if loading && playing { d.child(spinner(size * 0.44, front)) } else { d.child(icon(if playing { "pause" } else { "play" }, size * 0.48).text_color(front)) })
 }
 
 pub fn heading(text: impl Into<SharedString>) -> Div {
@@ -229,10 +271,7 @@ pub fn heading(text: impl Into<SharedString>) -> Div {
 }
 
 pub fn spinner(size: f32, color: Hsla) -> impl IntoElement {
-    use gpui::{Animation, AnimationExt, percentage};
-    icon("spinner", size).text_color(color).with_animation("spin", Animation::new(std::time::Duration::from_millis(900)).repeat(), |svg, delta| {
-        svg.with_transformation(gpui::Transformation::rotate(percentage(delta)))
-    })
+    icon("spinner", size).text_color(color).with_timed_transformation(TimedTransformation::rotation(Duration::from_millis(900), Transformation::default()).with_max_fps(30.0))
 }
 
 pub fn note(symbol: &'static str, title: impl Into<SharedString>, detail: impl Into<SharedString>, cx: &App) -> Div {
@@ -260,6 +299,7 @@ pub struct Slider {
     pub held: bool,
     thick: f32,
     knob: bool,
+    color: Option<Hsla>,
     bounds: Bounds<Pixels>,
 }
 
@@ -269,11 +309,16 @@ impl EventEmitter<Slide> for Slider {}
 
 impl Slider {
     pub fn new(value: f32) -> Self {
-        Self { value, held: false, thick: 4.0, knob: true, bounds: Bounds::default() }
+        Self { value, held: false, thick: 4.0, knob: true, color: None, bounds: Bounds::default() }
     }
 
     pub fn thick(mut self, thick: f32) -> Self {
         self.thick = thick;
+        self
+    }
+
+    pub fn color(mut self, color: Hsla) -> Self {
+        self.color = Some(color);
         self
     }
 
@@ -307,6 +352,7 @@ impl Slider {
 impl Render for Slider {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let t = theme(cx);
+        let color = self.color.unwrap_or(t.text);
         let this = cx.entity();
         let id = this.entity_id();
         div()
@@ -338,8 +384,8 @@ impl Render for Slider {
                     .w_full()
                     .h(px(self.thick))
                     .rounded_full()
-                    .bg(t.text.opacity(0.24))
-                    .child(div().h_full().w(relative(self.value)).rounded_full().bg(if self.held { t.accent } else { t.text })),
+                    .bg(color.opacity(0.24))
+                    .child(div().h_full().w(relative(self.value)).rounded_full().bg(if self.held && self.color.is_none() { t.accent } else { color })),
             )
             .when(self.knob, |d| {
                 d.child(
@@ -349,7 +395,7 @@ impl Render for Slider {
                         .ml(px(-6.0))
                         .size(px(12.0))
                         .rounded_full()
-                        .bg(t.text)
+                        .bg(color)
                         .when(!self.held, |d| d.invisible().group_hover("slider", |s| s.visible())),
                 )
             })
@@ -384,28 +430,30 @@ pub fn menu_box(choices: &[Choice], at: Point<Pixels>, close: Rc<dyn Fn(&mut Win
                 .max_w(px(300.0))
                 .max_h(px(440.0))
                 .overflow_y_scroll()
-                .p(px(5.0))
-                .rounded(px(12.0))
-                .bg(t.raised)
+                .p(px(7.0))
+                .rounded(px(18.0))
+                .bg(t.card)
                 .border_1()
-                .border_color(t.line)
-                .shadow_lg()
+                .border_color(t.text.opacity(0.08))
+                .shadow_2xl()
                 .on_mouse_down_out(move |_, window, cx| away(window, cx))
                 .children(choices.iter().enumerate().map(|(i, item)| {
                     let (run, close) = (item.run.clone(), close.clone());
+                    let color = if item.icon == "trash" { gpui::rgb(if t.dark { 0xff7b7f } else { 0xc62a2f }).into() } else { t.text };
                     div()
                         .id(i)
                         .flex()
                         .flex_none()
                         .items_center()
                         .gap(px(10.0))
-                        .h(px(34.0))
-                        .px(px(10.0))
-                        .rounded(px(8.0))
-                        .text_size(px(13.5))
+                        .h(px(38.0))
+                        .px(px(12.0))
+                        .rounded(px(12.0))
+                        .text_size(px(14.0))
+                        .text_color(color)
                         .cursor_pointer()
-                        .hover(|s| s.bg(t.hover))
-                        .child(icon(item.icon, 16.0).text_color(t.muted))
+                        .hover(|s| s.bg(color.opacity(0.1)))
+                        .child(icon(item.icon, 17.0).text_color(color.opacity(0.75)))
                         .child(div().truncate().child(item.label.clone()))
                         .on_click(move |_, window, cx| {
                             close(window, cx);

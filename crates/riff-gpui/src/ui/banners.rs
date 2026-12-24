@@ -43,8 +43,12 @@ pub fn panel(cover: SharedString, height: f32, cx: &App) -> Option<Div> {
 }
 
 pub fn glass(normal: f32, cx: &App) -> f32 {
+    if busy(cx) { 0.6 } else { normal }
+}
+
+pub fn busy(cx: &App) -> bool {
     let store = core(cx).store.read(cx);
-    if store.flag("riff_adv_cover_bg", true) || store.text("riff_bg_url").is_empty() { normal } else { 0.38 }
+    !store.flag("riff_adv_cover_bg", true) && !store.text("riff_bg_url").is_empty()
 }
 
 pub fn hero(picture: SharedString, width: f32, height: f32) -> crate::pictures::Backdrop {

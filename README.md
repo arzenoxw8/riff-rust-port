@@ -29,7 +29,7 @@ Get the latest version from [Releases](https://github.com/arzenoxw8/riff-rust-po
 | System | File | Install |
 |---|---|---|
 | Debian, Ubuntu and similar | `riff-player_x.y.z_amd64.deb` | `sudo apt install ./riff-player_x.y.z_amd64.deb` |
-| Windows 10 and 11 | Version 1.0 is coming in an update. Use [0.9.1](https://github.com/arzenoxw8/riff-rust-port/releases/tag/v0.9.1) for now | Run `Riff_0.9.1_x64-setup.exe` |
+| Windows 10 and 11 | `Riff_x.y.z_x64-setup.exe` | Run it |
 
 On Linux the package and command are called `riff-player`, because Ubuntu and Debian already have an unrelated package named `riff`.
 
@@ -52,24 +52,23 @@ Lower is better. All on the same computer, 23 and 24 December 2026.
 
 | | Riff 1.0 (GPUI) | Riff 0.9.0 (WebView) | Riff 0.8.2 (Electron) |
 |---|---|---|---|
-| **Memory, idle** | **151–153 MB** | 437–446 MB | 588–596 MB |
-| **Memory, playing** | **155 MB** | 500–502 MB | 650–661 MB |
-| **CPU, idle** | 0.8% | 0.7–1.0% | 31% |
-| **CPU, playing** | **10%** | 29% | 196–198% |
+| **Memory, idle** | **114–115 MB** | 437–446 MB | 588–596 MB |
+| **Memory, playing** | **148 MB** | 500–502 MB | 650–661 MB |
+| **CPU, idle** | 0.6–0.8% | 0.7–1.0% | 31% |
+| **CPU, playing** | **11%** | 29% | 196–198% |
 
-With an Intel graphics card, which is how Riff normally runs, version 1.0 used 82–88 MB idle, and 83–90 MB and 2.2–2.5% CPU while playing. The full-screen player with lyrics and visualizer used 93 MB and 8.5% CPU. The window opened in under 0.4 seconds. In daily use with a large background picture it used 110 MB.
-
-In a 12-minute stress test that kept opening pages and scrolling, memory rose from 153 MB to 179 MB and then stayed there (software rendering).
+With an Intel graphics card, which is how Riff normally runs, version 1.0 used 57–72 MB idle, and 77–81 MB and about 2% CPU while playing. The full-screen player with lyrics used 76–77 MB and 6–7% CPU.
 
 <details>
 <summary>How this was measured</summary>
 
 - The table uses a 1400×900 virtual display with **software rendering** for all three. That hits Electron hardest, so expect a smaller CPU gap on a desktop with a working graphics card.
 - Memory is the proportional share (PSS) of every process the app starts. Memory on the graphics card is not included. For CPU, 100% means one full core.
-- Idle means after the charts have loaded. While loading, version 1.0 briefly uses about 60% of a core with software rendering.
+- Idle means after the charts have loaded.
 - Three runs for 0.9.0, two each for 1.0 and Electron. Version 1.0 played to a silent output.
-- While a song is still loading, the loading animation uses about 50% of a core with software rendering.
-- The Intel figures are two runs on a virtual KDE screen, and one run for the full-screen player. The daily-use figure is one reading on a real desktop.
+- The Intel figures are two to three runs on a virtual KDE screen.
+- Riff 1.0 hands program code it is not using back to the system. That lowers its number by more than it frees for other programs, because Linux could already reclaim that memory when it ran short. This is Linux only.
+- Windows was not measured.
 
 </details>
 
@@ -88,13 +87,14 @@ You can watch the numbers yourself: **Settings → Memory (RAM)** shows what Rif
 - **Mini player at the top of the screen**: hover it for controls, or jump back to the app.
 - **Wi-Fi sharing**, off by default: send a song or your library to Riff on another device.
 - **Discord status and Last.fm scrobbling.**
+- **Plugins** as `.rrpl` files, and a **Plugin Converter** for `.js` plugins from the old Riff. See [PLUGINS.md](PLUGINS.md).
 - **Live Memory and Storage pages** with graphs, and **signed updates** from this repository.
 
 ### What is different from 0.9.1
 
 Not in version 1.0:
 
-- JavaScript plugins and the marketplace
+- `.js` plugins as they are, and the marketplace. The Plugin Converter turns many of them into `.rrpl` files, but not those that change the layout of the app
 - Theme layouts. CSS themes still work, but only their colors are used
 - Translated interface (it is in English)
 - Global keyboard shortcuts. Media keys work instead

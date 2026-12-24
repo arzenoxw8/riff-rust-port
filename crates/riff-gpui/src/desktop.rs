@@ -141,12 +141,36 @@ pub fn hide(window: &mut Window, cx: &mut App) {
     core.player.update(cx, |p, cx| p.remember(cx));
     core.store.update(cx, |s, _| s.flush());
     crate::pictures::clear(cx);
-    #[cfg(all(target_os = "linux", target_env = "gnu"))]
-    cx.spawn(async move |cx| {
-        cx.background_executor().timer(Duration::from_secs(1)).await;
-        cx.background_executor().spawn(async { give_back() }).await;
+    tidy(cx).detach();
+}
+
+pub fn tidy(cx: &mut App) -> gpui::Task<()> {
+    cx.background_executor().spawn({
+        let clock = cx.background_executor().clone();
+        async move {
+            clock.timer(Duration::from_millis(1500)).await;
+            #[cfg(all(target_os = "linux", target_env = "gnu"))]
+            give_back();
+        }
     })
-    .detach();
+}
+
+pub fn keep_tidy(cx: &App) {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    cx.background_executor()
+        .spawn({
+            let clock = cx.background_executor().clone();
+            async move {
+                clock.timer(Duration::from_secs(20)).await;
+                loop {
+                    give_back();
+                    clock.timer(Duration::from_secs(60)).await;
+                }
+            }
+        })
+        .detach();
+    #[cfg(not(all(target_os = "linux", target_env = "gnu")))]
+    let _ = cx;
 }
 
 pub fn limit_pools() {
@@ -170,6 +194,36 @@ fn give_back() {
         fn malloc_trim(keep: usize) -> i32;
     }
     unsafe { malloc_trim(0) };
+    let_go();
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn unused_file_parts(maps: &str, program: &str) -> Vec<(usize, usize)> {
+    maps.lines()
+        .filter_map(|line| {
+            let mut parts = line.split_ascii_whitespace();
+            let (range, access, start) = (parts.next()?, parts.next()?, parts.next()?);
+            let path = parts.nth(2)?;
+            let font = [".otf", ".ttf", ".ttc"].iter().any(|end| path.ends_with(end));
+            let fixed = access == "r-xp" || access.starts_with("r--") && (font || path == program && start == "00000000");
+            let (from, to) = range.split_once('-')?;
+            let (from, to) = (usize::from_str_radix(from, 16).ok()?, usize::from_str_radix(to, 16).ok()?);
+            (path.starts_with('/') && fixed).then_some((from, to - from))
+        })
+        .collect()
+}
+
+#[cfg(all(target_os = "linux", target_env = "gnu"))]
+fn let_go() {
+    unsafe extern "C" {
+        fn madvise(at: *mut std::ffi::c_void, length: usize, advice: i32) -> i32;
+    }
+    const DONT_NEED: i32 = 4;
+    let Ok(maps) = std::fs::read_to_string("/proc/self/maps") else { return };
+    let program = std::env::current_exe().unwrap_or_default();
+    for (at, length) in unused_file_parts(&maps, &program.to_string_lossy()) {
+        unsafe { madvise(at as *mut _, length, DONT_NEED) };
+    }
 }
 
 pub fn close(window: &mut Window, cx: &mut App) {
@@ -511,6 +565,13 @@ mod tray {
 #[cfg(test)]
 mod tests {
     use super::saved_size;
+
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    #[test]
+    fn only_unchanged_file_parts_are_let_go() {
+        let maps = "1000-3000 r--p 00000000 00:1f 7 /usr/bin/riff\n3000-5000 r-xp 00002000 00:1f 7 /usr/bin/riff\n5000-6000 r--p 00004000 00:1f 7 /usr/bin/riff\n6000-7000 rw-p 00005000 00:1f 7 /usr/bin/riff\n7000-8000 rw-p 00000000 00:00 0 [heap]\n8000-9000 r-xp 00000000 00:00 0 [vdso]\n9000-a000 r--p 00000000 00:1f 8 /usr/lib/libc.so.6\na000-b000 r-xp 00001000 00:1f 8 /usr/lib/libc.so.6\nb000-c000 r--p 00000000 00:1f 9 /fonts/Inter.otf\n";
+        assert_eq!(super::unused_file_parts(maps, "/usr/bin/riff"), [(0x1000, 0x2000), (0x3000, 0x2000), (0xa000, 0x1000), (0xb000, 0x1000)]);
+    }
 
     #[test]
     fn window_sizes_are_read_safely() {
